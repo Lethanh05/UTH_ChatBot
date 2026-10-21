@@ -1,0 +1,51 @@
+"""FastAPI entry point, preserving the frontend's /api contract."""
+
+import logging
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
+from starlette.middleware.cors import CORSMiddleware
+
+from server.database import db
+
+logger = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def lifespan(app):
+    await run_in_threadpool(db.initialize)
+    try:
+        yield
+    finally:
+        db.close()
+
+
+def create_app():
+    app = FastAPI(title="UTH Chatbot API", lifespan=lifespan, redirect_slashes=False)
+    app.add_middleware(
+        CORSMiddleware, allow_origin_regex=r"http://localhost:\d+", allow_credentials=True,
+        allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"], allow_headers=["*"],
+    )
+
+    @app.exception_handler(HTTPException)
+    async def http_error(request: Request, error: HTTPException):
+        payload = error.detail if isinstance(error.detail, dict) else {"success": False, "message": str(error.detail)}
+        return JSONResponse(payload, status_code=error.status_code, headers=error.headers)
+
+    @app.exception_handler(Exception)
+    async def server_error(request: Request, error: Exception):
+        logger.exception("Application request failed")
+        return JSONResponse({"success": False, "message": "Lỗi server. Vui lòng thử lại."}, status_code=500)
+
+    @app.get("/api/health")
+    def health():
+        return {"status": "OK", "message": "UTH Chatbot Server đang hoạt động!",
+                "timestamp": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")}
+
+    return app
+
+
+app = create_app()
