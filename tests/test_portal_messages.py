@@ -1,7 +1,6 @@
 from datetime import datetime, timezone
 
 import httpx
-import pytest
 from fastapi import HTTPException
 
 from server.database import db
