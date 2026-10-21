@@ -10,7 +10,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.middleware.cors import CORSMiddleware
 
 from server.database import db
-from server.routes import auth, conversations
+from server.routes import auth, conversations, messages, portal
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +48,8 @@ def create_app():
 
     app.include_router(auth.router)
     app.include_router(conversations.router)
+    app.include_router(messages.router)
+    app.include_router(portal.router)
     return app
 
 
