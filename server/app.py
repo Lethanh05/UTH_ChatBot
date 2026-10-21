@@ -10,6 +10,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.middleware.cors import CORSMiddleware
 
 from server.database import db
+from server.routes import auth, conversations
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +46,8 @@ def create_app():
         return {"status": "OK", "message": "UTH Chatbot Server đang hoạt động!",
                 "timestamp": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")}
 
+    app.include_router(auth.router)
+    app.include_router(conversations.router)
     return app
 
 
