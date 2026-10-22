@@ -167,6 +167,97 @@ def test_existing_portal_schedule_mapping_without_live_requests(monkeypatch):
     assert day["schedule"][0]["phong_hoc"] == "A1"
 
 
+def test_portal_login_accepts_xml_token_without_logging_response_secret(monkeypatch, capsys):
+    secret_token = "portal-token-must-not-appear-in-logs"
+    response_xml = (
+        "<Response><success>true</success><status>200</status>"
+        "<message>Đăng nhập thành công</message><token>" + secret_token + "</token></Response>"
+    )
+
+    class Response:
+        status_code = 200
+        text = response_xml
+        def json(self):
+            raise ValueError("Portal returned XML")
+
+    class Session:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            pass
+        def post(self, *args, **kwargs):
+            return Response()
+
+    monkeypatch.setattr(portal_client, "build_proxy_candidates", lambda **kwargs: [None])
+    monkeypatch.setattr(portal_client.requests, "Session", Session)
+    portal_client.SESSION_STORE.pop("xml-student", None)
+    token, reason = portal_client.get_portal_token("xml-student", "test-password")
+    assert token == secret_token and reason == "success"
+    assert secret_token not in capsys.readouterr().out
+    portal_client.SESSION_STORE.pop("xml-student", None)
+
+
+def test_xml_empty_schedule_is_distinguished_from_malformed_portal_data(monkeypatch):
+    monkeypatch.setattr(portal_client, "get_portal_token", lambda user, password: ("token", "cache"))
+
+    class Response:
+        status_code = 200
+        def __init__(self, text):
+            self.text = text
+        def json(self):
+            raise ValueError("Portal returned XML")
+
+    class Session:
+        body_xml = "<Response><success>true</success><body /></Response>"
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            pass
+        def get(self, *args, **kwargs):
+            return Response(self.body_xml)
+
+    monkeypatch.setattr(portal_client.requests, "Session", Session)
+    request = portal_client.LoginRequest(username="xml-student", password="test-password")
+    empty = portal_client.get_schedule(request, "2026-10-22", "week")
+    assert empty["schedule"] == []
+    monkeypatch.setattr(Session, "body_xml", """
+        <Response><success>true</success><body><item><ngayBatDauHoc>22/10/2026</ngayBatDauHoc>
+        <tenMonHoc>Kiểm thử</tenMonHoc><tuGio>07:00</tuGio><denGio>09:00</denGio>
+        <tenPhong>A1</tenPhong></item></body></Response>
+    """)
+    one_row = portal_client.get_schedule(request, "2026-10-22", "week")
+    assert len(one_row["schedule"]) == 1 and one_row["schedule"][0]["ten_mon"] == "Kiểm thử"
+    monkeypatch.setattr(Session, "body_xml", "<Response><success>false</success><body /></Response>")
+    try:
+        portal_client.get_schedule(request, "2026-10-22", "week")
+    except HTTPException as error:
+        assert error.status_code == 502
+        assert "không lấy được" in error.detail
+    else:
+        raise AssertionError("Portal success=false must not be reported as an empty schedule")
+    monkeypatch.setattr(Session, "body_xml", "<Response><success>true</success><message>ok</message></Response>")
+    try:
+        portal_client.get_schedule(request, "2026-10-22", "week")
+    except HTTPException as error:
+        assert error.status_code == 502
+        assert "thiếu" in error.detail
+    else:
+        raise AssertionError("A Portal response without a schedule body must not look like an empty schedule")
+
+
+def test_chatbot_explicitly_reports_empty_schedule_and_portal_errors(monkeypatch):
+    student = {"mssv": "xml-student", "portal_verified": 1, "decryptedPassword": "test-password"}
+    monkeypatch.setattr(portal_client, "get_schedule", lambda *args, **kwargs: {"date": "22/10/2026", "schedule": []})
+    empty_message = chatbot.generate_bot_response("Lịch học tuần này", student)["text"]
+    assert "không tìm thấy lịch học" in empty_message
+
+    def unavailable(*args, **kwargs):
+        raise HTTPException(503, "Portal unavailable")
+    monkeypatch.setattr(portal_client, "get_schedule", unavailable)
+    error_message = chatbot.generate_bot_response("Lịch học tuần này", student)["text"]
+    assert "Portal hoặc kết nối" in error_message
+
+
 def test_bootstrap_adds_legacy_columns_without_losing_accounts(client):
     login(client, "legacy-schema")
     db.execute("ALTER TABLE students DROP COLUMN portal_verified")

@@ -6,6 +6,7 @@ import time
 from datetime import datetime, timezone
 
 import httpx
+from fastapi import HTTPException
 
 from server.config import settings
 from server.services import portal_client
@@ -93,9 +94,18 @@ def generate_bot_response(user_message, student):
                                      if scope == "week" else "Hiện tại không tìm thấy lịch học nào cho ngày bạn yêu cầu.")
             return {"text": "Đây là lịch học trong tuần của bạn. " if scope == "week" else "Đây là lịch học theo ngày của bạn  ",
                     "type": "TABLE", "data": rows}
-        except Exception:
-            logger.warning("Could not retrieve Portal schedule")
-            return text_response("Không thể lấy lịch học lúc này. Có thể Portal đang bảo trì hoặc phiên đăng nhập đã hết hạn.")
+        except HTTPException as error:
+            logger.warning("Portal schedule lookup failed (HTTP %s)", error.status_code)
+            if error.status_code in (401, 403):
+                message = "Không thể xác thực với Portal. Bạn hãy đăng nhập lại và xác thực tài khoản Portal trước khi xem lịch học."
+            elif error.status_code == 502:
+                message = "Portal đã phản hồi nhưng dữ liệu lịch học đang thiếu hoặc không đúng định dạng. Bạn thử lại sau nhé."
+            else:
+                message = "Không thể lấy lịch học lúc này do Portal hoặc kết nối đang gặp sự cố. Bạn thử lại sau nhé."
+            return text_response(message)
+        except Exception as error:
+            logger.warning("Portal schedule lookup failed (%s)", type(error).__name__)
+            return text_response("Không thể lấy lịch học lúc này do Portal hoặc kết nối đang gặp sự cố. Bạn thử lại sau nhé.")
     try:
         prompt = (
             "Bạn là trợ lý ảo hỗ trợ sinh viên Trường Đại học Giao thông Vận tải Thành phố Hồ Chí Minh (UTH). \n"
