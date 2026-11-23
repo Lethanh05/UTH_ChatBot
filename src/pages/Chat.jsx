@@ -4,14 +4,16 @@ import {
   MoreHorizontal, Pencil, Pin, Plus, Search, Send, ShieldCheck, Sparkles, Trash2, Wifi,
   WifiOff, X,
 } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
+import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import Brand from '../components/Brand';
 import Dialog from '../components/Dialog';
 import ScheduleTable from '../components/RichUI';
 import MessageContent from '../components/MessageContent';
+import ScheduleView from '../components/ScheduleView';
 import { apiErrorMessage, apiRequest } from '../lib/api';
 import { useLocale } from '../lib/useLocale';
 import uthLogo from '../assets/logo/uth-mark.png';
+import '../chat-theme.css';
 
 const mobileQuery = '(max-width: 760px)';
 function subscribeToMobile(callback) {
@@ -111,6 +113,8 @@ export default function Chat() {
   const userMenuRef = useRef(null);
   const navigate = useNavigate();
   const navigateRef = useRef(navigate);
+  const { pathname } = useLocation();
+  const showingSchedule = pathname === '/chat/lich-hoc';
   const isMobile = useSyncExternalStore(subscribeToMobile, isMobileLayout);
   const { locale, setLocale, t } = useLocale();
 
@@ -198,8 +202,8 @@ export default function Chat() {
   }, [loadConversations, loadMessages]);
 
   useLayoutEffect(() => {
-    if (keepAtEnd.current) scrollToLatest(conversationScrollRef.current);
-  }, [messages, isLoading, isMessagesLoading, isBooting]);
+    if (!showingSchedule && keepAtEnd.current) scrollToLatest(conversationScrollRef.current);
+  }, [messages, isLoading, showingSchedule, isMessagesLoading, isBooting]);
 
   useLayoutEffect(() => {
     const composer = composerRef.current;
@@ -207,7 +211,7 @@ export default function Chat() {
     composer.style.height = 'auto';
     composer.style.height = `${composer.scrollHeight}px`;
     if (keepAtEnd.current) scrollToLatest(conversationScrollRef.current);
-  }, [input]);
+  }, [input, showingSchedule]);
 
   useEffect(() => {
     const closeMenus = (event) => {
@@ -249,6 +253,7 @@ export default function Chat() {
         drafts.current.set(activeConversationId, input);
         setInput('');
         setCanJump(false);
+        if (showingSchedule) navigate('/chat');
       }
     } catch (error) {
       if (!handleSessionError(error)) notify(apiErrorMessage(error, locale, t('actionFailed')), 'error');
@@ -266,6 +271,7 @@ export default function Chat() {
       setCanJump(false);
     }
     setMobileNavOpen(false);
+    if (showingSchedule) navigate('/chat');
   };
 
   const handleSend = async (rawText = input, retryOf = null) => {
@@ -475,6 +481,10 @@ export default function Chat() {
           {isMobile && <button data-dialog-focus className="icon-button mobile-close-nav" aria-label={t('close')} onClick={() => setMobileNavOpen(false)}><X size={20} /></button>}
         </div>
 
+        <nav className="workspace-nav" aria-label={t('workspaceNavigation')}>
+          <NavLink to="/chat" end onClick={() => setMobileNavOpen(false)}><MessageCircle size={18} aria-hidden="true" />{t('chatTab')}</NavLink>
+          <NavLink to="/chat/lich-hoc" onClick={() => setMobileNavOpen(false)}><CalendarDays size={18} aria-hidden="true" />{t('scheduleTitle')}</NavLink>
+        </nav>
         <button className="new-chat-button" onClick={createNewChat} disabled={busy}>
           {isCreatingConversation ? <span className="button-spinner" aria-hidden="true" /> : <Plus size={18} aria-hidden="true" />}
           <span>{isCreatingConversation ? t('creatingChat') : t('newChat')}</span>
@@ -554,7 +564,7 @@ export default function Chat() {
           <div className="chat-header-left">
             {isMobile && <button ref={mobileMenuTrigger} className="icon-button mobile-menu-button" onClick={() => setMobileNavOpen(true)} aria-label={t('menu')} aria-haspopup="dialog" aria-expanded={mobileNavOpen}><Menu size={21} /></button>}
             <div className="chat-title-wrap">
-              <h1 title={title}>{title}</h1>
+              <h1 title={showingSchedule ? t('scheduleTitle') : title}>{showingSchedule ? t('scheduleTitle') : title}</h1>
             </div>
           </div>
           <div className="chat-header-actions">
@@ -562,12 +572,18 @@ export default function Chat() {
               {serverState === 'online' ? <Wifi size={14} aria-hidden="true" /> : serverState === 'offline' ? <WifiOff size={14} aria-hidden="true" /> : <span className="status-spinner" />}
               <span>{serverState === 'online' ? t('serverOnline') : serverState === 'offline' ? t('serverOffline') : t('serverChecking')}</span>
             </div>
+            {isMobile && <NavLink end to={showingSchedule ? '/chat' : '/chat/lich-hoc'} className="icon-button header-route" aria-label={t(showingSchedule ? 'chatTab' : 'scheduleTitle')}>
+              {showingSchedule ? <MessageCircle size={20} aria-hidden="true" /> : <CalendarDays size={20} aria-hidden="true" />}
+            </NavLink>}
             <button className="language-switch chat-language-switch" onClick={() => setLocale(locale === 'vi' ? 'en' : 'vi')} aria-label={t('switchLanguage')} title={t('language')}>
               <Globe2 size={15} aria-hidden="true" />{locale === 'vi' ? 'EN' : 'VI'}
             </button>
           </div>
         </header>
 
+        {showingSchedule ? (
+          <ScheduleView request={request} verified={isPortalVerified} verifying={portalBusy} onVerify={verifyPortal} onSessionError={handleSessionError} />
+        ) : <>
         <div className="conversation-scroll" ref={conversationScrollRef} aria-label={t('history')}
           onScroll={(event) => {
             const list = event.currentTarget;
@@ -671,6 +687,7 @@ export default function Chat() {
           </form>
           <div className="composer-hints"><span>{t('pressEnter')}</span><span>{t('aiDisclaimer')}</span></div>
         </footer>
+        </>}
       </section>
 
       {toast && <div className={`toast toast-${toast.kind}`} role={toast.kind === 'error' ? 'alert' : 'status'} aria-live={toast.kind === 'error' ? 'assertive' : 'polite'}>
@@ -714,7 +731,7 @@ export default function Chat() {
     const pinned = Boolean(Number(conversation.is_pinned || 0));
     return (
       <div className={`conversation-item ${active ? 'conversation-item-active' : ''}`} key={conversation.id}>
-        <button className="conversation-select" onClick={() => selectConversation(conversation.id)} disabled={busy} aria-current={active ? 'true' : undefined} title={displayConversationTitle(conversation.title, t)}>
+        <button className="conversation-select" onClick={() => selectConversation(conversation.id)} disabled={busy} aria-current={active && !showingSchedule ? 'true' : undefined} title={displayConversationTitle(conversation.title, t)}>
           <MessageCircle size={16} aria-hidden="true" />
           <span className="conversation-title">{displayConversationTitle(conversation.title, t)}</span>
           {pinned && <Pin size={13} className="conversation-pin-indicator" aria-label={t('pinned')} />}

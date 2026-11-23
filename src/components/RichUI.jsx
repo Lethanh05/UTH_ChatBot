@@ -1,31 +1,97 @@
-// Component hiển thị Bảng Lịch học (Rich UI)
-const ScheduleTable = ({ data }) => (
-  <div className="mt-2 overflow-x-auto border rounded-lg">
-    {!Array.isArray(data) || data.length === 0 ? (
-      <div className="px-4 py-3 text-sm text-slate-500">Không có dữ liệu lịch học.</div>
-    ) : (
-    <table className="min-w-full divide-y divide-gray-200 text-sm">
-      <thead className="bg-gray-50">
-        <tr>
-          <th className="px-3 py-2 text-left font-semibold text-gray-900">Ngày</th>
-          <th className="px-3 py-2 text-left font-semibold text-gray-900">Môn học</th>
-          <th className="px-3 py-2 text-left font-semibold text-emerald-900 bg-emerald-50">Phòng</th>
-          <th className="px-3 py-2 text-left font-semibold text-orange-900 bg-orange-50">Giờ</th>
-        </tr>
-      </thead>
-      <tbody className="divide-y divide-gray-200">
-        {data.map((item, i) => (
-          <tr key={i}>
-            <td className="px-3 py-2 text-blue-700 font-medium">{item.date}</td>
-            <td className="px-3 py-2 text-gray-700">{item.subject}</td>
-            <td className="px-3 py-2 text-emerald-800 font-semibold bg-emerald-50/60">{item.room}</td>
-            <td className="px-3 py-2 text-orange-800 font-semibold bg-orange-50/60">{item.time}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
-    )}
-  </div>
-);
+import { CalendarDays, CircleAlert, CircleCheck, Clock3, MapPin } from 'lucide-react';
+import { useLocale } from '../lib/useLocale';
 
-export default ScheduleTable;
+function dateParts(value) {
+  const parts = value.replaceAll('.', '/').replaceAll('-', '/').split('/');
+  if (parts.length !== 3 || !parts.every((part) => /^\d+$/.test(part))) return null;
+  const [year, month, day] = (parts[0].length === 4 ? parts : [...parts].reverse()).map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return null;
+  return date;
+}
+
+function displayValue(...values) {
+  return values.find((value) => typeof value === 'string' && value.trim() && !/^(?:--:--|none|null)(?:\s*-\s*(?:none|null))?$/i.test(value.trim()));
+}
+
+function lessonStatus(value) {
+  const label = value?.trim().toLocaleLowerCase('vi');
+  if (/^(tạm ngưng|tạm nghỉ|hủy|đã hủy|suspended|cancelled|canceled)$/.test(label)) return 'paused';
+  if (/^(bình thường|active|normal|scheduled)$/.test(label)) return 'normal';
+  return 'unknown';
+}
+
+export default function ScheduleTable({ data, selectedDateLabel }) {
+  const { locale, t } = useLocale();
+  const rows = Array.isArray(data) ? data.filter((item) => item && typeof item === 'object') : [];
+  if (!rows.length) {
+    return (
+      <div className="schedule-empty">
+        <CalendarDays size={21} aria-hidden="true" />
+        <span>{t('emptySchedule')}</span>
+      </div>
+    );
+  }
+
+  const days = new Map();
+  let paused = 0;
+  for (const row of rows) {
+    const date = displayValue(row.date, row.ngay_hoc) || '';
+    const parsed = dateParts(date);
+    const key = parsed?.toISOString() || date;
+    const label = parsed
+      ? new Intl.DateTimeFormat(locale, { dateStyle: 'full', timeZone: 'UTC' }).format(parsed)
+      : date || t('scheduleUnknownDate');
+    const status = displayValue(row.status, row.trang_thai);
+    const state = lessonStatus(status);
+    if (state === 'paused') paused += 1;
+    if (!days.has(key)) days.set(key, { label, lessons: [] });
+    days.get(key).lessons.push({
+      subject: displayValue(row.subject, row.ten_mon),
+      room: displayValue(row.room, row.phong_hoc),
+      time: displayValue(row.time, row.thoi_gian),
+      status,
+      state,
+    });
+  }
+
+  return (
+    <section className="schedule-card" aria-label={selectedDateLabel || t('scheduleTitle')}>
+      <div className="schedule-card-heading">
+        <span className="schedule-heading-icon"><CalendarDays size={21} aria-hidden="true" /></span>
+        <div>
+          {selectedDateLabel ? <h2>{selectedDateLabel}</h2> : <h3>{t('scheduleTitle')}</h3>}
+          <p>{t('scheduleClassCount', rows.length - paused)}{paused > 0 && ' · ' + t('schedulePaused', paused)}</p>
+        </div>
+      </div>
+      <div className="schedule-days">
+        {[...days.entries()].map(([date, { label, lessons }]) => (
+          <section className="schedule-day" key={date}>
+            {!selectedDateLabel && <h4>{label}</h4>}
+            <div className="schedule-day-classes">
+              {lessons.map((item, index) => (
+                <article className={'schedule-class schedule-class-' + item.state} key={index}>
+                  <div className="schedule-class-time">
+                    <Clock3 size={16} aria-hidden="true" />
+                    <span>{item.time || t('timeUnlisted')}</span>
+                  </div>
+                  <div className="schedule-class-details">
+                    <p className="schedule-class-subject">{item.subject || t('noSubject')}</p>
+                    <p className="schedule-class-room"><MapPin size={15} aria-hidden="true" /><span>{item.room || t('noRoom')}</span></p>
+                  </div>
+                  {item.status && (
+                    <span className="schedule-class-status">
+                      {item.state === 'normal' && <CircleCheck size={14} aria-hidden="true" />}
+                      {item.state === 'paused' && <CircleAlert size={14} aria-hidden="true" />}
+                      <span>{item.status}</span>
+                    </span>
+                  )}
+                </article>
+              ))}
+            </div>
+          </section>
+        ))}
+      </div>
+    </section>
+  );
+}

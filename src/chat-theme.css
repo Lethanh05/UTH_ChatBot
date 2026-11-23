@@ -1,0 +1,50 @@
+.chat-app-shell {
+  --schedule-frame: #709688;
+  --schedule-surface: #e1f1e9;
+  --schedule-heading: #d0e9dd;
+  --schedule-lesson: #f2faf5;
+  --schedule-normal-ink: #16533e;
+  --schedule-normal-badge: #d9f2e5;
+  --schedule-paused: #fff1f3;
+  --schedule-paused-ink: #8b2338;
+  --schedule-paused-badge: #f9d8e0;
+}
+
+/* A data surface inside the assistant's reply. */
+.chat-app-shell .message-bubble-assistant {
+  --schedule-frame: #7f95ad;
+  --schedule-surface: #e8eef6;
+  --schedule-heading: #dce6f3;
+  --schedule-lesson: #f7faff;
+}
+
+.chat-app-shell :is(.schedule-card, .schedule-empty) {
+  --schedule-divider: color-mix(in srgb, var(--schedule-frame) 48%, var(--schedule-surface));
+  border: 1px solid var(--schedule-frame);
+  background: var(--schedule-surface);
+}
+
+.chat-app-shell .schedule-card-heading {
+  border-bottom-color: var(--schedule-divider);
+  background: var(--schedule-heading);
+}
+
+.chat-app-shell .schedule-heading-icon {
+  color: var(--brand-dark);
+  background: var(--schedule-lesson);
+}
+
+.chat-app-shell .schedule-day + .schedule-day { border-top-color: var(--schedule-divider); }
+.chat-app-shell .schedule-class { border-color: var(--schedule-divider); background: var(--schedule-lesson); }
+.chat-app-shell .schedule-class-normal .schedule-class-status {
+  color: var(--schedule-normal-ink);
+  background: var(--schedule-normal-badge);
+}
+
+.chat-app-shell .schedule-class-paused { background: var(--schedule-paused); }
+
+.chat-app-shell .schedule-class-paused .schedule-class-status {
+  color: var(--schedule-paused-ink);
+  background: var(--schedule-paused-badge);
+}
+.chat-app-shell :is(.schedule-class-time svg, .schedule-empty svg) { color: var(--brand-dark); }

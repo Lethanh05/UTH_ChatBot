@@ -1,8 +1,15 @@
+import { lazy, Suspense } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import Login from './pages/Login';
 import { LocaleProvider } from './lib/locale';
+import { useLocale } from './lib/useLocale';
 
-import Chat from './pages/Chat';
+const Chat = lazy(() => import('./pages/Chat'));
+
+function ChatLoading() {
+  const { t } = useLocale();
+  return <main className="loading-state" role="status"><span className="button-spinner" aria-hidden="true" />{t('loadingHistory')}</main>;
+}
 
 // COMPONENT AUTH GUARD (Người gác cổng)
 // Nhiệm vụ: Kiểm tra xem user có token chưa. Chưa có thì đuổi về trang Login.
@@ -28,9 +35,9 @@ export default function App() {
       <BrowserRouter>
         <Routes>
           <Route path="/" element={<Login />} />
-          <Route path="/chat" element={
+          <Route path="/chat/*" element={
             <ProtectedRoute>
-              <Chat />
+              <Suspense fallback={<ChatLoading />}><Chat /></Suspense>
             </ProtectedRoute>
           } />
           <Route path="*" element={<Navigate to="/" replace />} />
