@@ -1,5 +1,7 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import Login from './pages/Login';
+import { LocaleProvider } from './lib/locale';
+
 import Chat from './pages/Chat';
 
 // COMPONENT AUTH GUARD (Người gác cổng)
@@ -22,21 +24,18 @@ const ProtectedRoute = ({ children }) => {
 // Nhiệm vụ: Khai báo các đường dẫn (Router) của ứng dụng
 export default function App() {
   return (
-    <BrowserRouter>
-      <Routes>
-        {/* Đường dẫn mặc định: Mở trang Đăng nhập */}
-        <Route path="/" element={<Login />} />
-        
-        {/* Đường dẫn /chat: Được bọc bởi ProtectedRoute để bảo vệ */}
-        <Route 
-          path="/chat" 
-          element={
+    <LocaleProvider>
+      <BrowserRouter>
+        <Routes>
+          <Route path="/" element={<Login />} />
+          <Route path="/chat" element={
             <ProtectedRoute>
               <Chat />
             </ProtectedRoute>
-          } 
-        />
-      </Routes>
-    </BrowserRouter>
+          } />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </BrowserRouter>
+    </LocaleProvider>
   );
 }
