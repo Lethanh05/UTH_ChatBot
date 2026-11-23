@@ -149,25 +149,6 @@ On Windows, server/Start.bat runs the same backend. The default API address is [
 
 Protected routes use the Authorization header with a Bearer token returned by login. The Portal schedule endpoint returns a day; chat requests retain their existing day/week routing.
 
-### Verification
-
-~~~powershell
-.\.venv\Scripts\python.exe -m pip install -r server/requirements-dev.txt
-.\.venv\Scripts\python.exe -m pytest -q
-~~~
-
-MySQL integration tests are skipped unless UTH_TEST_MYSQL_PORT is set. Run them against a dedicated local test instance:
-
-~~~powershell
-$env:UTH_TEST_MYSQL_PORT = "3308"
-$env:UTH_TEST_MYSQL_USER = "root"
-$env:UTH_TEST_MYSQL_PASSWORD = ""
-.\.venv\Scripts\python.exe -m pytest -q
-~~~
-
-The test account needs database creation/deletion privileges. Tests create and remove an isolated database named uth_backend_test_<process-id>; they do not use server/.env credentials. Portal and Gemini calls are mocked in the test suite.
-
-
 ## Configuration
 
 The backend loads these settings from server/.env. Existing process environment variables take precedence.

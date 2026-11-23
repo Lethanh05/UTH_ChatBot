@@ -149,25 +149,6 @@ Trên Windows, server/Start.bat khởi chạy cùng backend này. Địa chỉ A
 
 Các API được bảo vệ nhận header Authorization chứa Bearer token được trả về sau đăng nhập. Endpoint lịch Portal trả lịch theo ngày; yêu cầu qua chat giữ cách phân loại ngày/tuần hiện có.
 
-### Kiểm thử
-
-~~~powershell
-.\.venv\Scripts\python.exe -m pip install -r server/requirements-dev.txt
-.\.venv\Scripts\python.exe -m pytest -q
-~~~
-
-Các kiểm thử tích hợp MySQL được bỏ qua khi chưa đặt UTH_TEST_MYSQL_PORT. Chạy chúng trên một MySQL local dành riêng cho kiểm thử:
-
-~~~powershell
-$env:UTH_TEST_MYSQL_PORT = "3308"
-$env:UTH_TEST_MYSQL_USER = "root"
-$env:UTH_TEST_MYSQL_PASSWORD = ""
-.\.venv\Scripts\python.exe -m pytest -q
-~~~
-
-Tài khoản kiểm thử cần quyền tạo/xóa database. Bộ kiểm thử tạo rồi xóa database riêng có tên uth_backend_test_<process-id>, không sử dụng thông tin đăng nhập từ server/.env. Các cuộc gọi Portal và Gemini được giả lập trong bộ kiểm thử.
-
-
 ## Cấu hình
 
 Backend nạp các cấu hình sau từ server/.env. Biến môi trường đã có của tiến trình được ưu tiên.

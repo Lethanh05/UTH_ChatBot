@@ -15,3 +15,15 @@ proxies.txt
 *.log
 .DS_Store
 Thumbs.db
+
+# Internal project notes, review screenshots, and local tests
+/docs/
+/tests/
+/server/requirements-dev.txt
+
+# Retired assets kept locally
+/App.css
+/public/Logo_UTH.png
+/src/assets/hero.png
+/src/assets/react.svg
+/src/assets/vite.svg
