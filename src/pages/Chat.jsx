@@ -1,307 +1,432 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { Send, User, History, GraduationCap, Plus, Trash2, LogOut, MoreVertical, Pin, Pencil } from 'lucide-react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  ArrowDown, ArrowUpRight, BookOpen, CalendarDays, Check, ChevronDown, ClipboardList, Copy, Globe2, LogOut, Menu, MessageCircle,
+  MoreHorizontal, Pencil, Pin, Plus, Search, Send, ShieldCheck, Sparkles, Trash2, Wifi,
+  WifiOff, X,
+} from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
+import Brand from '../components/Brand';
+import Dialog from '../components/Dialog';
 import ScheduleTable from '../components/RichUI';
-import uthLogo from '../assets/logo/Logo_UTH.png';
+import { apiErrorMessage, apiRequest } from '../lib/api';
+import { useLocale } from '../lib/useLocale';
+import uthLogo from '../assets/logo/uth-mark.png';
 
-const API_URL = 'http://localhost:3001/api';
+const mobileQuery = '(max-width: 760px)';
+function subscribeToMobile(callback) {
+  const query = window.matchMedia(mobileQuery);
+  query.addEventListener('change', callback);
+  return () => query.removeEventListener('change', callback);
+}
+function isMobileLayout() {
+  return window.matchMedia(mobileQuery).matches;
+}
 
-function Chat() {
+const suggestedPrompts = [
+  ['explainTopic', BookOpen],
+  ['practiceTopic', ClipboardList],
+  ['studyPlan', Sparkles],
+];
+
+function scrollToLatest(list) {
+  if (list) list.scrollTop = list.scrollHeight;
+}
+
+function savedStudent() {
+  try {
+    return JSON.parse(localStorage.getItem('student') || 'null');
+  } catch {
+    return null;
+  }
+}
+
+function studentInitial(student) {
+  return (student?.display_name || student?.mssv || 'U').trim().slice(0, 1).toLocaleUpperCase();
+}
+
+function messageTime(value, locale) {
+  if (!value) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  return new Intl.DateTimeFormat(locale === 'en' ? 'en-US' : 'vi-VN', {
+    hour: '2-digit', minute: '2-digit',
+  }).format(date);
+}
+
+function conversationGroup(value, locale, t) {
+  if (!value) return t('earlier');
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return t('earlier');
+  const now = new Date();
+  const key = (item) => `${item.getFullYear()}-${item.getMonth()}-${item.getDate()}`;
+  if (key(date) === key(now)) return t('today');
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  if (key(date) === key(yesterday)) return t('yesterday');
+  return new Intl.DateTimeFormat(locale === 'en' ? 'en-US' : 'vi-VN', {
+    month: 'short', year: 'numeric',
+  }).format(date);
+}
+
+function isPinned(conversation) {
+  return Number(conversation.is_pinned || 0) !== 0;
+}
+
+function displayConversationTitle(title, t) {
+  return !title || title === 'Đoạn chat mới' || title === 'New conversation'
+    ? t('unnamedConversation')
+    : title;
+}
+
+export default function Chat() {
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [isCreatingConversation, setIsCreatingConversation] = useState(false);
+  const [isMessagesLoading, setIsMessagesLoading] = useState(false);
+  const [isBooting, setIsBooting] = useState(true);
   const [conversations, setConversations] = useState([]);
   const [activeConversationId, setActiveConversationId] = useState(null);
   const [activeConversationMenuId, setActiveConversationMenuId] = useState(null);
-  const [student, setStudent] = useState(null);
+  const [student, setStudent] = useState(savedStudent);
   const [showUserMenu, setShowUserMenu] = useState(false);
-  const messagesEndRef = useRef(null);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [searchTerm, setSearchTerm] = useState('');
+  const [serverState, setServerState] = useState('checking');
+  const [portalBusy, setPortalBusy] = useState(false);
+  const [toast, setToast] = useState(null);
+  const [dialog, setDialog] = useState(null);
+  const [dialogBusy, setDialogBusy] = useState(false);
+  const [dialogError, setDialogError] = useState('');
+  const [renameValue, setRenameValue] = useState('');
+  const [canJump, setCanJump] = useState(false);
+  const conversationScrollRef = useRef(null);
+  const keepAtEnd = useRef(true);
+  const drafts = useRef(new Map());
+  const mobileMenuTrigger = useRef(null);
+  const conversationTrigger = useRef(null);
+  const composerRef = useRef(null);
+  const toastTimer = useRef(null);
   const userMenuRef = useRef(null);
   const navigate = useNavigate();
+  const navigateRef = useRef(navigate);
+  const isMobile = useSyncExternalStore(subscribeToMobile, isMobileLayout);
+  const { locale, setLocale, t } = useLocale();
 
-  // Lấy token từ localStorage
-  const getToken = () => localStorage.getItem('token');
+  useLayoutEffect(() => {
+    navigateRef.current = navigate;
+  }, [navigate]);
 
-  // Headers cho API requests
-  const getHeaders = () => ({
-    'Content-Type': 'application/json',
-    'Authorization': `Bearer ${getToken()}`,
-  });
+  const request = useCallback((path, options = {}) => apiRequest(path, {
+    ...options,
+    token: localStorage.getItem('token'),
+  }), []);
 
-  // Scroll xuống cuối khi có tin nhắn mới
-  const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  };
+  const notify = useCallback((text, kind = 'success', localizedKey = false) => {
+    setToast({ text, kind, localizedKey });
+    window.clearTimeout(toastTimer.current);
+    if (kind !== 'error') toastTimer.current = window.setTimeout(() => setToast(null), 3600);
+  }, []);
+
+  const handleSessionError = useCallback((error, fromPortal = false) => {
+    const rejectedToken = error?.status === 403 && /^Token không hợp lệ/i.test(error.message);
+    const missingToken = error?.status === 401 && (!fromPortal || /^(Không tìm thấy token|Thiếu token đăng nhập)/i.test(error.message));
+    if (!rejectedToken && !missingToken) return false;
+    localStorage.removeItem('token');
+    localStorage.removeItem('student');
+    navigateRef.current('/', { replace: true, state: { sessionExpired: true } });
+    return true;
+  }, []);
+
+  const loadMessages = useCallback(async (conversationId, signal) => {
+    setIsMessagesLoading(true);
+    try {
+      const data = await request(`/conversations/${conversationId}`, { signal });
+      if (signal?.aborted) return false;
+      keepAtEnd.current = true;
+      setActiveConversationId(conversationId);
+      setMessages(Array.isArray(data.messages) ? data.messages : []);
+      setMobileNavOpen(false);
+      return true;
+    } catch (error) {
+      if (!signal?.aborted && !handleSessionError(error)) notify('loadFailed', 'error', true);
+      return false;
+    } finally {
+      if (!signal?.aborted) setIsMessagesLoading(false);
+    }
+  }, [handleSessionError, notify, request]);
+
+  const loadConversations = useCallback(async (signal) => {
+    try {
+      const data = await request('/conversations', { signal });
+      if (signal?.aborted) return null;
+      const rows = Array.isArray(data.conversations) ? data.conversations : [];
+      setConversations(rows);
+      return rows;
+    } catch (error) {
+      if (!signal?.aborted && !handleSessionError(error)) notify('loadFailed', 'error', true);
+      return null;
+    }
+  }, [handleSessionError, notify, request]);
 
   useEffect(() => {
-    scrollToBottom();
-  }, [messages, isLoading]);
-
-  useEffect(() => {
-    const closeMenuOnOutsideClick = (event) => {
-      if (userMenuRef.current && !userMenuRef.current.contains(event.target)) {
-        setShowUserMenu(false);
+    const controller = new AbortController();
+    const { signal } = controller;
+    const initialize = async () => {
+      const rows = await loadConversations(signal);
+      if (signal.aborted) return;
+      if (rows?.length) await loadMessages(rows[0].id, signal);
+      if (!signal.aborted) setIsBooting(false);
+    };
+    const checkServer = async () => {
+      try {
+        await apiRequest('/health', { signal });
+        if (!signal.aborted) setServerState('online');
+      } catch {
+        if (!signal.aborted) setServerState('offline');
       }
+    };
+    initialize();
+    checkServer();
+    const healthInterval = window.setInterval(checkServer, 30000);
+    return () => {
+      controller.abort();
+      window.clearInterval(healthInterval);
+      window.clearTimeout(toastTimer.current);
+    };
+  }, [loadConversations, loadMessages]);
 
-      const clickedConversationMenu = event.target?.closest?.('[data-conversation-menu]');
-      const clickedConversationMenuTrigger = event.target?.closest?.('[data-conversation-menu-trigger]');
-      if (!clickedConversationMenu && !clickedConversationMenuTrigger) {
+  useLayoutEffect(() => {
+    if (keepAtEnd.current) scrollToLatest(conversationScrollRef.current);
+  }, [messages, isLoading, isMessagesLoading, isBooting]);
+
+  useLayoutEffect(() => {
+    const composer = composerRef.current;
+    if (!composer) return;
+    composer.style.height = 'auto';
+    composer.style.height = `${composer.scrollHeight}px`;
+    if (keepAtEnd.current) scrollToLatest(conversationScrollRef.current);
+  }, [input]);
+
+  useEffect(() => {
+    const closeMenus = (event) => {
+      if (userMenuRef.current && !userMenuRef.current.contains(event.target)) setShowUserMenu(false);
+      if (!event.target?.closest?.('[data-conversation-menu]') && !event.target?.closest?.('[data-menu-trigger]')) {
         setActiveConversationMenuId(null);
       }
     };
-
-    document.addEventListener('mousedown', closeMenuOnOutsideClick);
-    return () => document.removeEventListener('mousedown', closeMenuOnOutsideClick);
+    document.addEventListener('mousedown', closeMenus);
+    return () => document.removeEventListener('mousedown', closeMenus);
   }, []);
 
-  // Load thông tin sinh viên + danh sách hội thoại khi mount
-  useEffect(() => {
-    const storedStudent = localStorage.getItem('student');
-    if (storedStudent) {
-      const parsedStudent = JSON.parse(storedStudent);
-      if (parsedStudent && typeof parsedStudent.portal_verified === 'undefined') {
-        parsedStudent.portal_verified = 0;
-      }
-      setStudent(parsedStudent);
-    }
-    loadConversations();
-  }, []);
+  const activeConversation = conversations.find((item) => item.id === activeConversationId);
+  const title = displayConversationTitle(activeConversation?.title, t);
+  const isPortalVerified = Boolean(Number(student?.portal_verified || 0));
+  const busy = isLoading || isCreatingConversation || isMessagesLoading || isBooting;
 
-  /**
-   * Load danh sách cuộc hội thoại (lịch sử tra cứu)
-   */
-  const loadConversations = async () => {
-    try {
-      const res = await fetch(`${API_URL}/conversations`, { headers: getHeaders() });
-      const data = await res.json();
+  const filteredConversations = useMemo(() => conversations.filter((item) => (
+    String(item.title || '').toLocaleLowerCase().includes(searchTerm.trim().toLocaleLowerCase())
+  )), [conversations, searchTerm]);
+  const pinnedConversations = filteredConversations.filter(isPinned);
+  const regularGroups = filteredConversations.filter((item) => !isPinned(item))
+    .reduce((groups, item) => {
+      const label = conversationGroup(item.updated_at || item.created_at, locale, t);
+      if (!groups.has(label)) groups.set(label, []);
+      groups.get(label).push(item);
+      return groups;
+    }, new Map());
 
-      if (data.success) {
-        setConversations(data.conversations);
-
-        // Nếu có conversations, mở cái mới nhất
-        if (data.conversations.length > 0 && !activeConversationId) {
-          loadMessages(data.conversations[0].id);
-        }
-      }
-    } catch (err) {
-      console.error('Lỗi load conversations:', err);
-    }
-  };
-
-  /**
-   * Load messages của 1 cuộc hội thoại
-   */
-  const loadMessages = async (conversationId) => {
-    try {
-      const res = await fetch(`${API_URL}/conversations/${conversationId}`, { headers: getHeaders() });
-      const data = await res.json();
-
-      if (data.success) {
-        setActiveConversationId(conversationId);
-        setMessages(data.messages);
-      }
-    } catch (err) {
-      console.error('Lỗi load messages:', err);
-    }
-  };
-
-  /**
-   * Tạo đoạn chat mới
-   */
   const createNewChat = async () => {
+    if (busy) return;
+    setIsCreatingConversation(true);
     try {
-      const res = await fetch(`${API_URL}/conversations`, {
-        method: 'POST',
-        headers: getHeaders(),
-      });
-      const data = await res.json();
-
-      if (data.success) {
-        // Reload danh sách & chuyển sang chat mới
-        setActiveConversationId(data.conversation.id);
-        await loadConversations();
-        await loadMessages(data.conversation.id);
+      const data = await request('/conversations', { method: 'POST', body: JSON.stringify({ language: locale }) });
+      const conversationId = data.conversation.id;
+      setActiveConversationMenuId(null);
+      const [, loaded] = await Promise.all([loadConversations(), loadMessages(conversationId)]);
+      if (loaded) {
+        drafts.current.set(activeConversationId, input);
+        setInput('');
+        setCanJump(false);
       }
-    } catch (err) {
-      console.error('Lỗi tạo chat mới:', err);
+    } catch (error) {
+      if (!handleSessionError(error)) notify(apiErrorMessage(error, locale, t('actionFailed')), 'error');
+    } finally {
+      setIsCreatingConversation(false);
     }
   };
 
-  const renameConversation = async (conversationId) => {
-    const current = conversations.find((conv) => conv.id === conversationId);
-    const currentTitle = current?.title || 'Đoạn chat mới';
-    const nextTitle = window.prompt('Nhập tên mới cho cuộc hội thoại:', currentTitle);
-
-    setActiveConversationMenuId(null);
-    if (nextTitle === null) return;
-
-    const safeTitle = String(nextTitle || '').trim();
-    if (!safeTitle) {
-      window.alert('Tên cuộc hội thoại không được để trống.');
-      return;
+  const selectConversation = async (id) => {
+    if (busy) return;
+    if (id !== activeConversationId) {
+      drafts.current.set(activeConversationId, input);
+      if (!await loadMessages(id)) return;
+      setInput(drafts.current.get(id) || '');
+      setCanJump(false);
     }
-
-    try {
-      const res = await fetch(`${API_URL}/conversations/${conversationId}/title`, {
-        method: 'PATCH',
-        headers: getHeaders(),
-        body: JSON.stringify({ title: safeTitle }),
-      });
-      const data = await res.json();
-
-      if (!data.success) {
-        window.alert(data.message || 'Không thể đổi tên cuộc hội thoại.');
-        return;
-      }
-
-      setConversations((prev) => prev.map((conv) => (
-        conv.id === conversationId
-          ? { ...conv, title: data.conversation?.title || safeTitle }
-          : conv
-      )));
-    } catch (err) {
-      console.error('Lỗi đổi tên conversation:', err);
-      window.alert('Lỗi kết nối server khi đổi tên cuộc hội thoại.');
-    }
+    setMobileNavOpen(false);
   };
 
-  const togglePinConversation = async (conversationId) => {
-    const current = conversations.find((conv) => conv.id === conversationId);
-    const nextPin = !Boolean(Number(current?.is_pinned || 0));
+  const handleSend = async (rawText = input, retryOf = null) => {
+    const text = String(rawText || '').trim();
+    if (!text || busy) return;
 
-    setActiveConversationMenuId(null);
+    setIsLoading(true);
+    setToast(null);
+    setCanJump(false);
+    keepAtEnd.current = true;
+    let conversationId = activeConversationId;
+    const clientId = retryOf || `pending-${crypto.randomUUID?.() ?? Date.now()}`;
+    const sentAt = new Date().toISOString();
+    const previousAttempt = retryOf && messages.find((message) => message.id === retryOf);
+    const knownIds = previousAttempt?.knownIds
+      ?? messages.filter((message) => !message.pending && !message.deliveryFailed).map((message) => message.id);
+    let postStarted = Boolean(previousAttempt?.postStarted);
+    if (!retryOf) setInput('');
+
     try {
-      const res = await fetch(`${API_URL}/conversations/${conversationId}/pin`, {
-        method: 'PATCH',
-        headers: getHeaders(),
-        body: JSON.stringify({ isPinned: nextPin }),
-      });
-      const data = await res.json();
-
-      if (!data.success) {
-        window.alert(data.message || 'Không thể thay đổi trạng thái ghim.');
-        return;
-      }
-
-      await loadConversations();
-    } catch (err) {
-      console.error('Lỗi ghim conversation:', err);
-      window.alert('Lỗi kết nối server khi ghim cuộc hội thoại.');
-    }
-  };
-
-  /**
-   * Xóa cuộc hội thoại
-   */
-  const deleteConversation = async (conversationId) => {
-    setActiveConversationMenuId(null);
-    
-    try {
-      const res = await fetch(`${API_URL}/conversations/${conversationId}`, {
-        method: 'DELETE',
-        headers: getHeaders(),
-      });
-      const data = await res.json();
-
-      if (data.success) {
-        // Reload danh sách
-        const updatedConversations = conversations.filter(c => c.id !== conversationId);
-        setConversations(updatedConversations);
-
-        // Nếu đang xem conversation bị xóa, chuyển sang cái khác
-        if (activeConversationId === conversationId) {
-          if (updatedConversations.length > 0) {
-            loadMessages(updatedConversations[0].id);
-          } else {
-            setActiveConversationId(null);
-            setMessages([]);
-          }
-        }
-      }
-    } catch (err) {
-      console.error('Lỗi xóa conversation:', err);
-    }
-  };
-
-  /**
-   * Gửi tin nhắn
-   */
-  const handleSend = async () => {
-    if (!input.trim()) return;
-
-    // Nếu chưa có conversation, tạo mới trước
-    let currentConvId = activeConversationId;
-    if (!currentConvId) {
-      try {
-        const res = await fetch(`${API_URL}/conversations`, {
-          method: 'POST',
-          headers: getHeaders(),
-        });
-        const data = await res.json();
-        if (data.success) {
-          currentConvId = data.conversation.id;
-          setActiveConversationId(currentConvId);
-        } else {
+      if (postStarted && conversationId) {
+        // A lost response can leave a committed message on the server.
+        // Check the transcript before repeating a write.
+        const latest = await request(`/conversations/${conversationId}`);
+        if (!Array.isArray(latest.messages)) throw new Error('Missing conversation messages');
+        const submitted = latest.messages.findIndex((message) =>
+          message.role === 'user' && message.text === text && !knownIds.includes(message.id));
+        if (submitted !== -1) {
+          setMessages(latest.messages);
+          if (latest.messages[submitted + 1]?.role !== 'bot') notify('replyNotReturned', 'error', true);
+          await loadConversations();
           return;
         }
-      } catch (err) {
-        console.error('Lỗi tạo conversation:', err);
-        return;
       }
-    }
 
-    // Thêm tin nhắn user vào UI ngay (optimistic update)
-    const userMsg = { role: 'user', text: input, type: 'TEXT' };
-    setMessages(prev => [...prev, userMsg]);
-    const currentInput = input;
-    setInput('');
-    setIsLoading(true);
-
-    try {
-      const res = await fetch(`${API_URL}/conversations/${currentConvId}/messages`, {
-        method: 'POST',
-        headers: getHeaders(),
-        body: JSON.stringify({ text: currentInput }),
-      });
-      const data = await res.json();
-
-      if (data.success) {
-        // Thêm phản hồi bot
-        setMessages(prev => [...prev, data.botMessage]);
-        // Reload sidebar để cập nhật title
-        loadConversations();
+      if (!conversationId) {
+        const created = await request('/conversations', { method: 'POST', body: JSON.stringify({ language: locale }) });
+        conversationId = created.conversation.id;
+        setActiveConversationId(conversationId);
+        setConversations((previous) => [created.conversation, ...previous]);
+        const initial = await request(`/conversations/${conversationId}`).catch((error) => {
+          if (handleSessionError(error)) throw error;
+          return null;
+        });
+        if (initial && Array.isArray(initial.messages)) setMessages(initial.messages);
       }
-    } catch (err) {
-      console.error('Lỗi gửi tin nhắn:', err);
-      setMessages(prev => [...prev, { 
-        role: 'bot', 
-        text: 'Lỗi kết nối server. Vui lòng thử lại.', 
-        type: 'TEXT' 
+
+      if (retryOf) {
+        setMessages((previous) => previous.filter((message) => message.id !== retryOf));
+      }
+      setMessages((previous) => [...previous, {
+        id: clientId, role: 'user', text, type: 'TEXT', created_at: sentAt, pending: true,
       }]);
+      postStarted = true;
+      const data = await request(`/conversations/${conversationId}/messages`, {
+        method: 'POST',
+        body: JSON.stringify({ text, language: locale }),
+      });
+      if (!data.userMessage || !data.botMessage) throw new Error('Incomplete send response');
+      const responseTime = new Date().toISOString();
+      setMessages((previous) => [
+        ...previous.filter((message) => message.id !== clientId),
+        { ...data.userMessage, created_at: data.userMessage?.created_at || sentAt },
+        { ...data.botMessage, created_at: data.botMessage?.created_at || responseTime },
+      ]);
+      await loadConversations();
+    } catch (error) {
+      if (handleSessionError(error)) return;
+      setMessages((previous) => {
+        const failed = {
+          id: clientId, role: 'user', text, type: 'TEXT', created_at: sentAt,
+          deliveryFailed: true, knownIds, postStarted,
+        };
+        return previous.some((message) => message.id === clientId)
+          ? previous.map((message) => message.id === clientId ? failed : message)
+          : [...previous, failed];
+      });
     } finally {
       setIsLoading(false);
     }
   };
 
-  /**
-   * Xác thực Portal theo Option 2
-   */
-  const handleAuthPortal = async () => {
-    setIsLoading(true);
-    setShowUserMenu(false);
-
+  const updatePin = async (conversation) => {
+    const nextPin = !isPinned(conversation);
+    setActiveConversationMenuId(null);
     try {
-      const res = await fetch(`${API_URL}/portal/authenticate`, {
-        method: 'POST',
-        headers: getHeaders(),
+      const data = await request(`/conversations/${conversation.id}/pin`, {
+        method: 'PATCH', body: JSON.stringify({ isPinned: nextPin }),
       });
-      const data = await res.json();
+      setConversations((previous) => previous.map((item) => item.id === conversation.id
+        ? { ...item, ...data.conversation }
+        : item));
+      notify(t('pinnedToast'));
+    } catch (error) {
+      if (!handleSessionError(error)) notify(apiErrorMessage(error, locale, t('actionFailed')), 'error');
+    }
+  };
 
-      if (!data.success) {
-        window.alert(data.message || 'Xác thực Portal thất bại.');
-        return;
+  const startRename = (conversation, trigger) => {
+    conversationTrigger.current = trigger;
+    setActiveConversationMenuId(null);
+    setRenameValue(conversation.title || '');
+    setDialogError('');
+    setDialog({ type: 'rename', id: conversation.id });
+  };
+
+  const saveRename = async (event) => {
+    event.preventDefault();
+    const cleanTitle = renameValue.trim();
+    if (!cleanTitle || dialogBusy) return;
+    setDialogBusy(true);
+    setDialogError('');
+    try {
+      const data = await request(`/conversations/${dialog.id}/title`, {
+        method: 'PATCH', body: JSON.stringify({ title: cleanTitle }),
+      });
+      setConversations((previous) => previous.map((item) => item.id === dialog.id
+        ? { ...item, title: data.conversation?.title || cleanTitle }
+        : item));
+      closeConversationDialog(true);
+      notify(t('renamed'));
+    } catch (error) {
+      if (!handleSessionError(error)) setDialogError('actionFailed');
+    } finally {
+      setDialogBusy(false);
+    }
+  };
+
+  const deleteConversation = async () => {
+    const conversationId = dialog?.id;
+    if (!conversationId || dialogBusy) return;
+    setDialogBusy(true);
+    setDialogError('');
+    try {
+      await request(`/conversations/${conversationId}`, { method: 'DELETE' });
+      const remaining = conversations.filter((item) => item.id !== conversationId);
+      setConversations(remaining);
+      closeConversationDialog(true);
+      setActiveConversationMenuId(null);
+      notify(t('deleted'));
+      if (activeConversationId === conversationId) {
+        drafts.current.delete(conversationId);
+        setActiveConversationId(null);
+        setMessages([]);
+        setInput('');
+        if (remaining.length && await loadMessages(remaining[0].id)) {
+          setInput(drafts.current.get(remaining[0].id) || '');
+        }
       }
+    } catch (error) {
+      if (!handleSessionError(error)) setDialogError('actionFailed');
+    } finally {
+      setDialogBusy(false);
+    }
+  };
 
+  const verifyPortal = async () => {
+    setPortalBusy(true);
+    setShowUserMenu(false);
+    setMobileNavOpen(false);
+    try {
+      const data = await request('/portal/authenticate', { method: 'POST' });
       const serverStudent = data.student || {};
       const updatedStudent = {
         ...student,
@@ -312,273 +437,303 @@ function Chat() {
       };
       setStudent(updatedStudent);
       localStorage.setItem('student', JSON.stringify(updatedStudent));
-      window.alert(data.message || 'Xác thực Portal thành công!');
-    } catch (err) {
-      console.error('Lỗi xác thực Portal:', err);
-      window.alert('Không thể kết nối Bot Python hoặc Backend.');
+      notify(data.success ? t('verificationSuccess') : t('verificationFailed'), data.success ? 'success' : 'error');
+    } catch (error) {
+      if (!handleSessionError(error, true)) notify('verificationFailed', 'error', true);
     } finally {
-      setIsLoading(false);
+      setPortalBusy(false);
     }
   };
 
-  /**
-   * Đăng xuất
-   */
   const handleLogout = () => {
     localStorage.removeItem('token');
     localStorage.removeItem('student');
-    navigate('/');
+    navigate('/', { replace: true });
   };
 
-  const isPortalVerified = Boolean(Number(student?.portal_verified || 0));
-  const activeConversation = conversations.find((conv) => conv.id === activeConversationId) || null;
-  const activeConversationTitle = activeConversation?.title || 'Đoạn chat mới';
+  const copyMessage = useCallback(async (text) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      notify(t('copied'));
+    } catch {
+      notify(t('actionFailed'), 'error');
+    }
+  }, [notify, t]);
 
-  return (
-    <div className="flex h-screen bg-slate-50 font-sans text-slate-900">
-      {/* Sidebar - Lịch sử tra cứu */}
-      <div className="w-72 bg-[#003580] text-white p-6 hidden md:flex flex-col shadow-xl">
-        <div className="flex items-center gap-3 mb-10">
-          <div className="p-1 rounded-lg">
-            <img src={uthLogo} alt="UTH Logo" className="w-25 h-10" />
-          </div>
-          <h1 className="text-xl font-bold tracking-tight">CHATBOT</h1>
+  const submitOnEnter = (event) => {
+    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      handleSend();
+    }
+  };
+
+  const sidebarContent = (
+    <>
+        <div className="sidebar-brand-row">
+          <Brand />
+          {isMobile && <button data-dialog-focus className="icon-button mobile-close-nav" aria-label={t('close')} onClick={() => setMobileNavOpen(false)}><X size={20} /></button>}
         </div>
-        
-        <button 
-          onClick={createNewChat}
-          className="w-full bg-blue-600 hover:bg-blue-500 transition-colors py-3 rounded-xl font-medium mb-8 shadow-lg flex items-center justify-center gap-2"
-        >
-          <Plus size={18} />
-          Đoạn chat mới
+
+        <button className="new-chat-button" onClick={createNewChat} disabled={busy}>
+          {isCreatingConversation ? <span className="button-spinner" aria-hidden="true" /> : <Plus size={18} aria-hidden="true" />}
+          <span>{isCreatingConversation ? t('creatingChat') : t('newChat')}</span>
         </button>
 
-        <div className="flex-1 overflow-y-auto">
-          <p className="text-xs text-blue-300 font-semibold uppercase tracking-wider mb-4">Lịch sử tra cứu</p>
-          
-          {conversations.length === 0 ? (
-            <p className="text-sm text-blue-400 italic">Chưa có cuộc hội thoại nào</p>
-          ) : (
-            conversations.map((conv) => (
-              <div 
-                key={conv.id}
-                onClick={() => loadMessages(conv.id)}
-                className={`group flex items-center gap-3 p-3 rounded-lg cursor-pointer transition-all mb-1 ${
-                  activeConversationId === conv.id 
-                    ? 'bg-blue-700/60' 
-                    : 'hover:bg-blue-800/50'
-                }`}
-              >
-                <History size={18} className="text-blue-400 flex-shrink-0" />
+        <label className="history-search">
+          <Search size={16} aria-hidden="true" />
+          <input value={searchTerm} onChange={(event) => setSearchTerm(event.target.value)} placeholder={t('searchHistory')} aria-label={t('searchHistory')} />
+          {searchTerm && <button type="button" onClick={() => setSearchTerm('')} aria-label={t('close')}><X size={14} /></button>}
+        </label>
 
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-1">
-                    <span className="text-sm truncate flex-1">{conv.title}</span>
-                    {Boolean(Number(conv.is_pinned || 0)) && <Pin size={12} className="text-amber-300 flex-shrink-0" />}
-                  </div>
-                </div>
-
-                <div className="relative">
-                  <button
-                    data-conversation-menu-trigger
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setActiveConversationMenuId((prev) => (prev === conv.id ? null : conv.id));
-                    }}
-                    className="p-1 hover:bg-blue-900/60 rounded transition-colors"
-                    title="Tùy chọn cuộc hội thoại"
-                  >
-                    <MoreVertical size={14} className="text-blue-200" />
-                  </button>
-
-                  {activeConversationMenuId === conv.id && (
-                    <div
-                      data-conversation-menu
-                      className="absolute right-0 top-8 z-50 w-44 bg-white text-slate-800 rounded-lg shadow-xl border border-slate-200 overflow-hidden"
-                    >
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          togglePinConversation(conv.id);
-                        }}
-                        className="w-full text-left px-3 py-2 text-sm hover:bg-amber-50 flex items-center gap-2"
-                      >
-                        <Pin size={14} />
-                        {Boolean(Number(conv.is_pinned || 0)) ? 'Bỏ ghim' : 'Ghim'}
-                      </button>
-
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          renameConversation(conv.id);
-                        }}
-                        className="w-full text-left px-3 py-2 text-sm hover:bg-blue-50 flex items-center gap-2"
-                      >
-                        <Pencil size={14} />
-                        Đổi tên
-                      </button>
-
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          deleteConversation(conv.id);
-                        }}
-                        className="w-full text-left px-3 py-2 text-sm hover:bg-red-50 text-red-700 flex items-center gap-2"
-                      >
-                        <Trash2 size={14} />
-                        Xóa
-                      </button>
-                    </div>
-                  )}
-                </div>
-              </div>
-            ))
+        <div className="history-list">
+          <div className="sidebar-section-label">{t('history')}</div>
+          {pinnedConversations.length > 0 && (
+            <div className="conversation-group">
+              <div className="conversation-group-heading"><Pin size={13} aria-hidden="true" /><span>{t('pinned')}</span></div>
+              {pinnedConversations.map((conversation) => renderConversation(conversation))}
+            </div>
+          )}
+          {[...regularGroups.entries()].map(([group, items]) => (
+            <div className="conversation-group" key={group}>
+              <div className="conversation-group-heading">{group}</div>
+              {items.map((conversation) => renderConversation(conversation))}
+            </div>
+          ))}
+          {!isBooting && filteredConversations.length === 0 && (
+            <p className="history-empty">{searchTerm ? t('noSearchResults') : t('noHistory')}</p>
           )}
         </div>
 
-        <div className="pt-6 border-t border-blue-800">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 bg-blue-500 rounded-full flex items-center justify-center font-bold">
-              {student?.display_name ? student.display_name.charAt(student.display_name.length - 1) : 'U'}
-            </div>
-            <div className="flex-1 min-w-0">
-              <p className="text-sm font-bold truncate">{student?.display_name || 'Sinh viên'}</p>
-              <p className="text-xs text-blue-300">{student?.mssv || ''} - UTH</p>
-              <p className="text-xs text-blue-200 truncate">{student?.faculty || 'Ngành: chưa cập nhật từ portal'}</p>
-            </div>
-            <div className="relative" ref={userMenuRef}>
-              <button
-                onClick={() => setShowUserMenu((prev) => !prev)}
-                className="p-2 hover:bg-blue-800/50 rounded-lg transition-colors"
-                title="Menu tài khoản"
-              >
-                <MoreVertical size={18} className="text-blue-300" />
-              </button>
-
-              {showUserMenu && (
-                <div className="absolute right-0 bottom-12 w-64 bg-white text-slate-800 rounded-xl shadow-2xl border border-slate-200 overflow-hidden z-50">
-                  <div className="px-4 py-3 text-xs border-b bg-slate-50">
-                    {isPortalVerified ? 'Thông tin sinh viên: Đã xác thực' : 'Thông tin sinh viên: Chưa xác thực'}
-                  </div>
-                  {!isPortalVerified && (
-                    <button
-                      onClick={handleAuthPortal}
-                      disabled={isLoading}
-                      className="w-full text-left px-4 py-3 text-sm hover:bg-orange-50 disabled:opacity-60"
-                    >
-                      Xác thực tài khoản sinh viên
-                    </button>
-                  )}
-                  <button
-                    onClick={handleLogout}
-                    className="w-full text-left px-4 py-3 text-sm hover:bg-slate-50 flex items-center gap-2"
-                  >
-                    <LogOut size={16} />
-                    Đăng xuất
-                  </button>
+        <div className="sidebar-account" ref={userMenuRef}>
+          {showUserMenu && (
+            <div className="account-popover">
+              <div className="account-popover-heading">
+                <div className="avatar avatar-small">{studentInitial(student)}</div>
+                <div className="account-popover-identity">
+                  <strong>{student?.display_name || t('student')}</strong>
+                  <span>{student?.mssv || ''}</span>
                 </div>
+              </div>
+              <div className={`portal-account-state ${isPortalVerified ? 'is-verified' : 'is-unverified'}`}>
+                <span className="status-dot" />{isPortalVerified ? t('portalVerified') : t('portalNotVerified')}
+              </div>
+              {!isPortalVerified && (
+                <button className="account-action" onClick={verifyPortal} disabled={portalBusy}>
+                  <ShieldCheck size={16} />{portalBusy ? t('verifyingPortal') : t('verifyPortal')}
+                </button>
               )}
+              <button className="account-action account-logout" onClick={handleLogout}><LogOut size={16} />{t('logout')}</button>
             </div>
-          </div>
+          )}
+          <button className="account-trigger" onClick={() => setShowUserMenu((value) => !value)} aria-expanded={showUserMenu} aria-label={t('account')}>
+            <div className="avatar">{studentInitial(student)}</div>
+            <div className="account-trigger-copy">
+              <strong>{student?.display_name || t('student')}</strong>
+              <span>{student?.mssv || ''}{student?.faculty ? ` · ${student.faculty}` : ''}</span>
+            </div>
+            <ChevronDown size={17} className={showUserMenu ? 'chevron-open' : ''} aria-hidden="true" />
+          </button>
         </div>
-      </div>
+    </>
+  );
 
-      {/* Vùng Chat chính */}
-      <div className="flex-1 flex flex-col relative">
-        <header className="h-16 bg-white border-b flex items-center px-8 shadow-sm justify-between">
-          <div className="min-w-0">
-            <p className="text-lg font-extrabold text-blue-900 truncate max-w-[48vw]">{activeConversationTitle}</p>
+  const isNewChat = !messages.length
+    || (messages.length === 1 && messages[0].role !== 'user' && messages[0].type === 'TEXT');
+
+  return (
+    <main className="chat-app-shell">
+      {isMobile ? mobileNavOpen && (
+        <Dialog id="workspace-drawer" className="workspace-drawer" labelledBy="workspace-drawer-title" onClose={() => setMobileNavOpen(false)}>
+          <h2 id="workspace-drawer-title" className="sr-only">{t('workspaceNavigation')}</h2>
+          {sidebarContent}
+        </Dialog>
+      ) : <aside className="chat-sidebar" aria-label={t('workspaceNavigation')}>{sidebarContent}</aside>}
+      <section className="chat-main">
+        <header className="chat-header">
+          <div className="chat-header-left">
+            {isMobile && <button ref={mobileMenuTrigger} className="icon-button mobile-menu-button" onClick={() => setMobileNavOpen(true)} aria-label={t('menu')} aria-haspopup="dialog" aria-expanded={mobileNavOpen}><Menu size={21} /></button>}
+            <div className="chat-title-wrap">
+              <h1 title={title}>{title}</h1>
+            </div>
           </div>
-          <div className="flex items-center gap-3">
-            <div className={`text-xs px-3 py-1.5 rounded-full font-medium border shadow-sm ${isPortalVerified ? 'bg-emerald-100 text-emerald-700 border-emerald-200' : 'bg-amber-100 text-amber-700 border-amber-200'}`}>
-              {isPortalVerified ? 'Đã xác thực Portal' : 'Chưa xác thực Portal'}
+          <div className="chat-header-actions">
+            <div className={`connection-chip connection-${serverState}`} role="status" aria-label={serverState === 'online' ? t('serverOnline') : serverState === 'offline' ? t('serverOffline') : t('serverChecking')}>
+              {serverState === 'online' ? <Wifi size={14} aria-hidden="true" /> : serverState === 'offline' ? <WifiOff size={14} aria-hidden="true" /> : <span className="status-spinner" />}
+              <span>{serverState === 'online' ? t('serverOnline') : serverState === 'offline' ? t('serverOffline') : t('serverChecking')}</span>
             </div>
-            <div className="text-xs bg-green-100 text-green-700 px-3 py-1.5 rounded-full font-medium border border-green-200 shadow-sm">
-              Hệ thống sẵn sàng
-            </div>
+            <button className="language-switch chat-language-switch" onClick={() => setLocale(locale === 'vi' ? 'en' : 'vi')} aria-label={t('switchLanguage')} title={t('language')}>
+              <Globe2 size={15} aria-hidden="true" />{locale === 'vi' ? 'EN' : 'VI'}
+            </button>
           </div>
         </header>
 
-        <div className="flex-1 overflow-y-auto p-4 space-y-4">
-          {messages.length === 0 && !isLoading && (
-            <div className="flex items-center justify-center h-full">
-              <div className="text-center text-gray-400">
-                <GraduationCap size={48} className="mx-auto mb-4 text-blue-300" />
-                <p className="text-lg font-medium">Chào mừng bạn đến với UTH Chatbot!</p>
-                <p className="text-sm mt-2">Bấm "Đoạn chat mới" hoặc nhập câu hỏi để bắt đầu.</p>
+        <div className="conversation-scroll" ref={conversationScrollRef} aria-label={t('history')}
+          onScroll={(event) => {
+            const list = event.currentTarget;
+            const atEnd = list.scrollHeight - list.clientHeight - list.scrollTop < 96;
+            keepAtEnd.current = atEnd;
+            setCanJump(!atEnd);
+          }}
+        >
+          {isBooting || isMessagesLoading ? (
+            <div className="loading-state" role="status"><span className="button-spinner" aria-hidden="true" />{t('loadingHistory')}</div>
+          ) : isNewChat ? (
+            <div className="welcome-state">
+              <div className="welcome-emblem"><BookOpen size={29} aria-hidden="true" /></div>
+              <h2>{t('emptyTitle')}</h2>
+              <p>{t('emptySubtitle')}</p>
+              <div className="quick-prompt-grid">
+                {suggestedPrompts.map(([key, icon]) => {
+                  const PromptIcon = icon;
+                  return (
+                    <button className="quick-prompt-card" key={key} disabled={busy}
+                      onClick={() => { setInput((draft) => draft.trim() ? draft + '\n' + t(key + 'Example') : t(key + 'Example')); composerRef.current?.focus(); }}
+                    >
+                      <span><PromptIcon size={19} aria-hidden="true" /></span>
+                      <strong>{t(key)}</strong>
+                      <ArrowUpRight className="quick-prompt-arrow" size={17} aria-hidden="true" />
+                    </button>
+                  );
+                })}
               </div>
             </div>
-          )}
-
-          {messages.map((msg, index) => (
-            <div key={index} className={`flex gap-3 ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-              {msg.role === 'bot' && (
-                <img
-                  src={uthLogo}
-                  alt="Bot avatar"
-                  className="w-8 h-8 rounded-full object-contain mt-1 bg-white border border-slate-200"
-                />
-              )}
-              
-              <div className={`max-w-[70%] p-3 rounded-2xl shadow-sm ${
-                msg.role === 'user' ? 'bg-blue-600 text-white rounded-tr-none' : 'bg-white text-gray-800 border rounded-tl-none'
-              }`}>
-                <p className="text-sm">{msg.text}</p>
-                {/* Dùng ScheduleTable ở đây giúp import sáng lên */}
-                {msg.type === 'TABLE' && (
-                  <div className="mt-3">
-                    <ScheduleTable data={msg.data} />
-                  </div>
-                )}
-              </div>
-
-              {msg.role === 'user' && <User size={20} className="text-gray-400 mt-1" />}
+          ) : (
+            <div className="message-list" aria-live="polite" aria-relevant="additions text">
+              {messages.map((message, index) => {
+                const isUser = message.role === 'user';
+                const sources = Array.isArray(message.sources) ? message.sources : (Array.isArray(message.data?.sources) ? message.data.sources : []);
+                const timestamp = messageTime(message.created_at, locale);
+                return (
+                  <article className={`message-row ${isUser ? 'message-row-user' : 'message-row-assistant'} ${message.type === 'TABLE' ? 'message-row-schedule' : ''}`} key={message.id || `${message.role}-${index}`}>
+                    {!isUser && <div className="assistant-avatar"><img src={uthLogo} alt="" /></div>}
+                    <div className="message-column">
+                      <div className={`message-meta ${isUser ? 'message-meta-user' : ''}`}>
+                        <span>{isUser ? t('you') : t('assistant')}</span>
+                        {timestamp && <time dateTime={message.created_at}>{timestamp}</time>}
+                        {message.deliveryFailed && <span className="message-failed-label">{t('failedDelivery')}</span>}
+                      </div>
+                      <div className={`message-bubble ${isUser ? 'message-bubble-user' : 'message-bubble-assistant'} ${message.pending ? 'message-bubble-pending' : ''}`}>
+                        <div className="message-content message-plain">{message.text}</div>
+                        {message.type === 'TABLE' && <ScheduleTable data={message.data} />}
+                      </div>
+                      {!isUser && message.text && (
+                        <div className="message-tools">
+                          {message.type === 'TABLE' && <span className="message-source-pill"><CalendarDays size={13} />{t('sourcePortal')}</span>}
+                          {sources.filter(Boolean).map((source, sourceIndex) => {
+                            const label = typeof source === 'string' ? source : source.title || source.name || t('sources');
+                            const href = typeof source === 'object' ? source.url : '';
+                            if (href && /^https?:\/\//i.test(href)) return <a className="message-source-link" href={href} target="_blank" rel="noreferrer noopener" key={`${href}-${sourceIndex}`}>{label}</a>;
+                            return <span className="message-source-pill" key={`${label}-${sourceIndex}`}>{label}</span>;
+                          })}
+                          <button className="message-tool-button" onClick={() => copyMessage(message.text)} aria-label={t('copy')} title={t('copy')}><Copy size={15} aria-hidden="true" /><span>{t('copy')}</span></button>
+                        </div>
+                      )}
+                      {message.deliveryFailed && (
+                        <div className="delivery-actions">
+                          <button className="message-tool-button retry-button" disabled={busy} onClick={() => handleSend(message.text, message.id)}>{t('retry')}</button>
+                          <button className="message-tool-button" disabled={busy || Boolean(input.trim())} onClick={() => {
+                            setInput(message.text);
+                            setMessages((previous) => previous.filter((item) => item.id !== message.id));
+                            composerRef.current?.focus();
+                          }}>{t('editMessage')}</button>
+                        </div>
+                      )}
+                    </div>
+                  </article>
+                );
+              })}
+              {isLoading && <div className="assistant-typing"><div className="assistant-avatar"><img src={uthLogo} alt="" /></div><div className="typing-bubble" aria-hidden="true"><span /><span /><span /></div><span className="typing-label">{t('sending')}</span></div>}
             </div>
-          ))}
-
-          {isLoading && (
-            <div className="flex justify-start items-center gap-2">
-              <img
-                src={uthLogo}
-                alt="Bot avatar"
-                className="w-6 h-6 rounded-full object-contain bg-white border border-slate-200"
-              />
-              <div className="bg-gray-100 p-3 rounded-lg animate-pulse text-xs">Đang xử lý...</div>
-            </div>
           )}
-          <div ref={messagesEndRef} />
         </div>
 
-        <div className="p-3 bg-white border-t">
-          <div className="max-w-4xl mx-auto relative">
-            <input 
-              type="text" 
+        <footer className="composer-area">
+          {canJump && <button className="jump-latest button-secondary" onClick={() => {
+            keepAtEnd.current = true;
+            scrollToLatest(conversationScrollRef.current);
+            setCanJump(false);
+          }}><ArrowDown size={16} aria-hidden="true" />{t('scrollLatest')}</button>}
+          <form className="composer-shell" onSubmit={(event) => { event.preventDefault(); handleSend(); }}>
+            <textarea
+              ref={composerRef}
               value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && handleSend()}
-              placeholder="Hỏi về lịch học, điểm số hoặc phòng thi..."
-              className="w-full p-4 pr-16 border-2 border-slate-200 rounded-2xl focus:outline-none focus:border-blue-600 bg-slate-50"
+              onChange={(event) => setInput(event.target.value)}
+              onKeyDown={submitOnEnter}
+              placeholder={t('chatPlaceholder')}
+              rows={1}
+              aria-label={t('chatPlaceholder')}
+              disabled={isCreatingConversation || isMessagesLoading || isBooting}
             />
-            <button 
-              onClick={handleSend} 
-              disabled={isLoading}
-              className="absolute right-3 top-1/2 -translate-y-1/2 bg-blue-600 text-white p-2.5 rounded-xl hover:bg-blue-700 disabled:opacity-50"
-            >
-              {/* Dùng Send ở đây giúp import sáng lên */}
-              <Send size={20} />
+            <button className="send-button" type="submit" disabled={busy || !input.trim()} aria-label={t('send')} title={t('send')}>
+              <Send size={18} aria-hidden="true" />
             </button>
-          </div>
-          <p className="text-center text-[10px] text-slate-400 mt-1 italic">
-            Lịch học được cập nhật trực tiếp từ UTH Portal
-          </p>
-          <p className="text-center text-[10px] text-slate-400 mt-1 italic">
-            AI Chatbot có thể mắc sai sót, hãy kiểm tra lại thông tin.
-          </p>
+          </form>
+          <div className="composer-hints"><span>{t('pressEnter')}</span><span>{t('aiDisclaimer')}</span></div>
+        </footer>
+      </section>
 
+      {toast && <div className={`toast toast-${toast.kind}`} role={toast.kind === 'error' ? 'alert' : 'status'} aria-live={toast.kind === 'error' ? 'assertive' : 'polite'}>
+        <span className="toast-indicator" aria-hidden="true">{toast.kind === 'error' ? '!' : <Check size={15} />}</span><span>{toast.localizedKey ? t(toast.text) : toast.text}</span>
+        <button onClick={() => setToast(null)} aria-label={t('close')}><X size={15} /></button>
+      </div>}
+
+      {dialog?.type === 'rename' && <Dialog onClose={() => closeConversationDialog()} labelledBy="rename-heading">
+        <div className="dialog-icon"><Pencil size={19} /></div>
+        <h2 id="rename-heading">{t('rename')}</h2>
+        <form onSubmit={saveRename}>
+          <label className="dialog-label" htmlFor="rename-conversation">{t('renamePlaceholder')}</label>
+          <input id="rename-conversation" data-dialog-focus className="dialog-input" value={renameValue} maxLength={120} disabled={dialogBusy} onChange={(event) => setRenameValue(event.target.value)} />
+          {dialogError && <p className="form-error" role="alert">{t(dialogError)}</p>}
+          <div className="dialog-actions"><button type="button" className="button-secondary" disabled={dialogBusy} onClick={() => closeConversationDialog()}>{t('cancel')}</button><button type="submit" className="button-primary" disabled={dialogBusy || !renameValue.trim()}>{t('save')}</button></div>
+        </form>
+      </Dialog>}
+
+      {dialog?.type === 'delete' && <Dialog onClose={() => closeConversationDialog()} labelledBy="delete-heading">
+        <div className="dialog-icon dialog-icon-danger"><Trash2 size={19} /></div>
+        <h2 id="delete-heading">{t('confirmDelete')}</h2>
+        <p className="dialog-description">{t('deleteHint')}</p>
+        {dialogError && <p className="form-error" role="alert">{t(dialogError)}</p>}
+        <div className="dialog-actions"><button data-dialog-focus className="button-secondary" disabled={dialogBusy} onClick={() => closeConversationDialog()}>{t('cancel')}</button><button className="button-danger" disabled={dialogBusy} onClick={deleteConversation}>{t('delete')}</button></div>
+      </Dialog>}
+    </main>
+  );
+
+  function closeConversationDialog(force = false) {
+    if (dialogBusy && !force) return;
+    setDialog(null);
+    requestAnimationFrame(() => {
+      const target = conversationTrigger.current;
+      if (target?.isConnected) target.focus();
+      else mobileMenuTrigger.current?.focus();
+    });
+  }
+
+  function renderConversation(conversation) {
+    const active = activeConversationId === conversation.id;
+    const pinned = Boolean(Number(conversation.is_pinned || 0));
+    return (
+      <div className={`conversation-item ${active ? 'conversation-item-active' : ''}`} key={conversation.id}>
+        <button className="conversation-select" onClick={() => selectConversation(conversation.id)} disabled={busy} aria-current={active ? 'true' : undefined} title={displayConversationTitle(conversation.title, t)}>
+          <MessageCircle size={16} aria-hidden="true" />
+          <span className="conversation-title">{displayConversationTitle(conversation.title, t)}</span>
+          {pinned && <Pin size={13} className="conversation-pin-indicator" aria-label={t('pinned')} />}
+        </button>
+        <div className="conversation-menu-wrap">
+          <button className="conversation-menu-trigger" data-menu-trigger disabled={busy} aria-label={t('menuOptions')} aria-expanded={activeConversationMenuId === conversation.id} onClick={() => setActiveConversationMenuId((previous) => previous === conversation.id ? null : conversation.id)}>
+            <MoreHorizontal size={17} />
+          </button>
+          {activeConversationMenuId === conversation.id && <div className="conversation-menu" data-conversation-menu>
+            <button onClick={() => updatePin(conversation)}><Pin size={15} />{pinned ? (locale === 'en' ? 'Unpin' : 'Bỏ ghim') : (locale === 'en' ? 'Pin' : 'Ghim')}</button>
+            <button onClick={(event) => startRename(conversation, event.currentTarget.closest('.conversation-menu-wrap').querySelector('[data-menu-trigger]'))}><Pencil size={15} />{t('rename')}</button>
+            <button className="menu-danger" onClick={(event) => {
+              conversationTrigger.current = event.currentTarget.closest('.conversation-menu-wrap').querySelector('[data-menu-trigger]');
+              setActiveConversationMenuId(null);
+              setDialogError('');
+              setDialog({ type: 'delete', id: conversation.id });
+            }}><Trash2 size={15} />{t('delete')}</button>
+          </div>}
         </div>
       </div>
-    </div>
-  );
+    );
+  }
 }
-
-export default Chat;
