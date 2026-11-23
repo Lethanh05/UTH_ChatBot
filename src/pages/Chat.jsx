@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   ArrowDown, ArrowUpRight, BookOpen, CalendarDays, Check, ChevronDown, ClipboardList, Copy, Globe2, LogOut, Menu, MessageCircle,
-  MoreHorizontal, Pencil, Pin, Plus, Search, Send, ShieldCheck, Sparkles, Trash2, Wifi,
+  Moon, MoreHorizontal, Pencil, Pin, Plus, Search, Send, ShieldCheck, Sparkles, Sun, Trash2, Wifi,
   WifiOff, X,
 } from 'lucide-react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
@@ -15,6 +15,7 @@ import { useLocale } from '../lib/useLocale';
 import uthLogo from '../assets/logo/uth-mark.png';
 import '../chat-theme.css';
 
+const themeStorageKey = 'uth-chat-theme';
 const mobileQuery = '(max-width: 760px)';
 function subscribeToMobile(callback) {
   const query = window.matchMedia(mobileQuery);
@@ -40,6 +41,14 @@ function savedStudent() {
     return JSON.parse(localStorage.getItem('student') || 'null');
   } catch {
     return null;
+  }
+}
+
+function savedTheme() {
+  try {
+    return localStorage.getItem(themeStorageKey) === 'dark' ? 'dark' : 'light';
+  } catch {
+    return 'light';
   }
 }
 
@@ -95,6 +104,7 @@ export default function Chat() {
   const [showUserMenu, setShowUserMenu] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
+  const [theme, setTheme] = useState(savedTheme);
   const [serverState, setServerState] = useState('checking');
   const [portalBusy, setPortalBusy] = useState(false);
   const [toast, setToast] = useState(null);
@@ -117,6 +127,7 @@ export default function Chat() {
   const showingSchedule = pathname === '/chat/lich-hoc';
   const isMobile = useSyncExternalStore(subscribeToMobile, isMobileLayout);
   const { locale, setLocale, t } = useLocale();
+  const isDarkTheme = theme === 'dark';
 
   useLayoutEffect(() => {
     navigateRef.current = navigate;
@@ -551,8 +562,18 @@ export default function Chat() {
   const isNewChat = !messages.length
     || (messages.length === 1 && messages[0].role !== 'user' && messages[0].type === 'TEXT');
 
+  function toggleTheme() {
+    const next = isDarkTheme ? 'light' : 'dark';
+    setTheme(next);
+    try {
+      localStorage.setItem(themeStorageKey, next);
+    } catch {
+      // The theme still applies in this tab.
+    }
+  }
+
   return (
-    <main className="chat-app-shell">
+    <main className="chat-app-shell" data-theme={theme}>
       {isMobile ? mobileNavOpen && (
         <Dialog id="workspace-drawer" className="workspace-drawer" labelledBy="workspace-drawer-title" onClose={() => setMobileNavOpen(false)}>
           <h2 id="workspace-drawer-title" className="sr-only">{t('workspaceNavigation')}</h2>
@@ -575,6 +596,16 @@ export default function Chat() {
             {isMobile && <NavLink end to={showingSchedule ? '/chat' : '/chat/lich-hoc'} className="icon-button header-route" aria-label={t(showingSchedule ? 'chatTab' : 'scheduleTitle')}>
               {showingSchedule ? <MessageCircle size={20} aria-hidden="true" /> : <CalendarDays size={20} aria-hidden="true" />}
             </NavLink>}
+            <button
+              type="button"
+              className="icon-button chat-theme-toggle"
+              aria-label={t('darkTheme')}
+              aria-pressed={isDarkTheme}
+              title={t(isDarkTheme ? 'switchToLightTheme' : 'switchToDarkTheme')}
+              onClick={toggleTheme}
+            >
+              {isDarkTheme ? <Sun size={19} aria-hidden="true" /> : <Moon size={19} aria-hidden="true" />}
+            </button>
             <button className="language-switch chat-language-switch" onClick={() => setLocale(locale === 'vi' ? 'en' : 'vi')} aria-label={t('switchLanguage')} title={t('language')}>
               <Globe2 size={15} aria-hidden="true" />{locale === 'vi' ? 'EN' : 'VI'}
             </button>
