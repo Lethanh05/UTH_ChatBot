@@ -8,6 +8,7 @@ import { useNavigate } from 'react-router-dom';
 import Brand from '../components/Brand';
 import Dialog from '../components/Dialog';
 import ScheduleTable from '../components/RichUI';
+import MessageContent from '../components/MessageContent';
 import { apiErrorMessage, apiRequest } from '../lib/api';
 import { useLocale } from '../lib/useLocale';
 import uthLogo from '../assets/logo/uth-mark.png';
@@ -613,7 +614,7 @@ export default function Chat() {
                         {message.deliveryFailed && <span className="message-failed-label">{t('failedDelivery')}</span>}
                       </div>
                       <div className={`message-bubble ${isUser ? 'message-bubble-user' : 'message-bubble-assistant'} ${message.pending ? 'message-bubble-pending' : ''}`}>
-                        <div className="message-content message-plain">{message.text}</div>
+                        <MessageContent text={message.text} plain={isUser} onCopy={copyMessage} copyLabel={t('copy')} />
                         {message.type === 'TABLE' && <ScheduleTable data={message.data} />}
                       </div>
                       {!isUser && message.text && (

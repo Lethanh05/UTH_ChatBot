@@ -181,6 +181,26 @@ html, body, #root { min-width: 0; }
 .message-meta, .message-meta time { color: var(--muted); font-size: 12px; }
 .message-meta > span:first-child { color: var(--ink); font-size: 13px; }
 .message-failed-label { color: var(--danger); font-weight: 680; }
+.message-content > :first-child { margin-top: 0; }
+.message-content > :last-child { margin-bottom: 0; }
+.message-content p, .message-content ul, .message-content ol, .message-content blockquote { margin: 0 0 11px; }
+.message-content :is(h1,h2,h3,h4,h5,h6) { margin: 14px 0 7px; font-size: 17px; font-weight: 730; line-height: 1.4; }
+.message-content ul { padding-inline-start: 22px; list-style: disc; }
+.message-content ol { padding-inline-start: 22px; list-style: decimal; }
+.message-content li + li { margin-top: 4px; }
+.message-content blockquote { padding-inline-start: 10px; border-inline-start: 3px solid #9fc9bf; color: var(--muted); }
+.message-content a { color: var(--brand-dark); }
+.message-content :not(pre) > code:not([class]) { padding: 1px 4px; border-radius: 4px; color: var(--brand-dark); background: var(--brand-soft); font-size: .91em; }
+.message-content .katex-display { max-width: 100%; overflow-x: auto; overflow-y: hidden; padding-block: 4px; }
+.code-block { min-width: 0; margin: 10px 0; overflow: hidden; border: 1px solid var(--line); border-radius: 9px; background: #f2f7f6; }
+.code-block-tools { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 3px 9px 3px 12px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 12px; font-weight: 650; }
+.code-block pre { max-width: 100%; overflow: auto; margin: 0; padding: 11px 13px; font-size: 14px; line-height: 1.55; white-space: pre; }
+.code-block pre:focus-visible, .message-table-scroll:focus-visible { outline-offset: -2px; }
+.message-table-scroll { max-width: 100%; margin: 10px 0; overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; }
+.message-content table { width: 100%; border-collapse: collapse; }
+.message-content th, .message-content td { min-width: 95px; padding: 8px 10px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+.message-content th { background: var(--brand-soft); font-weight: 680; }
+.message-content tr:last-child td { border-bottom: 0; }
 .message-source-pill, .message-source-link { min-height: 30px; border-radius: 8px; color: var(--brand-dark); font-size: 12px; overflow-wrap: anywhere; }
 .message-tool-button { min-height: 32px; color: var(--muted); font-size: 13px; }
 .delivery-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 5px; }
