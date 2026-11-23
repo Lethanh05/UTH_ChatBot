@@ -1,4 +1,5 @@
 import json
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -13,13 +14,15 @@ router = APIRouter(prefix="/api/conversations", tags=["Messages"])
 
 class MessageBody(BaseModel):
     text: str = ""
+    language: Literal["vi", "en"] = "vi"
 
 
 @router.post("/{conversation_id}/messages", status_code=201)
 def send_message(conversation_id: str, body: MessageBody, student: dict = Depends(authenticate)):
     text = body.text.strip()
     if not text:
-        raise HTTPException(400, {"success": False, "message": "Tin nhắn không được để trống."})
+        message = "Message cannot be empty." if body.language == "en" else "Tin nhắn không được để trống."
+        raise HTTPException(400, {"success": False, "message": message})
     owned_conversation(conversation_id, student)
     profile = db.one("SELECT mssv, display_name, faculty, password, portal_verified FROM students WHERE id = %s", (student["id"],))
     try:
@@ -32,7 +35,7 @@ def send_message(conversation_id: str, body: MessageBody, student: dict = Depend
     if count["count"] == 1:
         title = text[:50] + ("..." if len(text) > 50 else "")
         db.execute("UPDATE conversations SET title = %s WHERE id = %s", (title, conversation_id))
-    reply = generate_bot_response(text, profile)
+    reply = generate_bot_response(text, profile, body.language)
     bot_result = db.execute(
         "INSERT INTO messages (conversation_id, role, text, type, data) VALUES (%s, %s, %s, %s, %s)",
         (conversation_id, "bot", reply["text"], reply["type"], json.dumps(reply["data"], ensure_ascii=False) if reply["data"] is not None else None),

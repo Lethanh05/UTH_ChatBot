@@ -1,4 +1,5 @@
 import json
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -27,18 +28,27 @@ def list_conversations(student: dict = Depends(authenticate)):
     return {"success": True, "conversations": rows}
 
 
+class ConversationBody(BaseModel):
+    language: Literal["vi", "en"] = "vi"
+
+
 @router.post("", status_code=201)
-def create_conversation(student: dict = Depends(authenticate)):
-    result = db.execute("INSERT INTO conversations (student_id, title) VALUES (%s, %s)", (student["id"], "Đoạn chat mới"))
+def create_conversation(body: ConversationBody = ConversationBody(), student: dict = Depends(authenticate)):
+    title = "New conversation" if body.language == "en" else "Đoạn chat mới"
+    result = db.execute("INSERT INTO conversations (student_id, title) VALUES (%s, %s)", (student["id"], title))
     conversation_id = result.lastrowid
     profile = db.one("SELECT display_name, faculty FROM students WHERE id = %s", (student["id"],)) or {}
-    name = profile.get("display_name") or student.get("display_name") or "bạn"
+    name = profile.get("display_name") or student.get("display_name") or ("there" if body.language == "en" else "bạn")
     faculty = profile.get("faculty") or student.get("faculty")
-    welcome = (f"Chào {name}! Mình là trợ lý ảo UTH. Mình đã nhận diện bạn thuộc ngành {faculty}. Bạn cần hỗ trợ gì?"
-               if faculty else f"Chào {name}! Mình là trợ lý ảo UTH. Bạn cần hỗ trợ gì?")
+    if body.language == "en":
+        welcome = (f"Hello {name}! I’m the UTH student assistant. I see that you’re in {faculty}. How can I help?"
+                   if faculty else f"Hello {name}! I’m the UTH student assistant. How can I help?")
+    else:
+        welcome = (f"Chào {name}! Mình là trợ lý ảo UTH. Mình đã nhận diện bạn thuộc ngành {faculty}. Bạn cần hỗ trợ gì?"
+                   if faculty else f"Chào {name}! Mình là trợ lý ảo UTH. Bạn cần hỗ trợ gì?")
     db.execute("INSERT INTO messages (conversation_id, role, text, type) VALUES (%s, %s, %s, %s)",
                (conversation_id, "bot", welcome, "TEXT"))
-    return {"success": True, "message": "Đã tạo đoạn chat mới!",
+    return {"success": True, "message": "Conversation created." if body.language == "en" else "Đã tạo đoạn chat mới!",
             "conversation": db.one("SELECT * FROM conversations WHERE id = %s", (conversation_id,))}
 
 
