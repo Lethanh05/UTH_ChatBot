@@ -1,0 +1,149 @@
+/* Shared colors and surfaces for the student workspace. */
+:root {
+  --ink: #163432;
+  --muted: #526964;
+  --line: #d5e4e0;
+  --field-line: #9bb6ae;
+  --canvas: #f5f9f8;
+  --brand: #086d68;
+  --brand-dark: #06554f;
+  --brand-soft: #e6f3ef;
+  --danger: #a32f40;
+  --danger-soft: #fff1f3;
+  --reading-width: 940px;
+  --shadow: 0 12px 32px rgba(25,59,53,.08);
+}
+html, body, #root { min-width: 0; }
+:where(button, a, input, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 3px;
+}
+.brand-mark { display: block; width: 108px; height: auto; }
+.language-switch, .button-secondary, .button-primary, .button-danger {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding-inline: 12px;
+  border-radius: 9px;
+  font-size: 14px;
+  font-weight: 650;
+  line-height: 1.3;
+  text-decoration: none;
+}
+.language-switch { color: var(--brand-dark); }
+.button-primary, .auth-submit, .send-button { background: var(--brand); }
+.button-primary:hover:not(:disabled), .auth-submit:hover:not(:disabled), .send-button:hover:not(:disabled) { background: var(--brand-dark); }
+.button-danger { border-color: var(--danger); background: var(--danger); }
+
+/* Student sign-in */
+.student-login {
+  display: grid;
+  min-height: 100dvh;
+  grid-template-rows: 1fr auto;
+  place-items: center;
+  row-gap: 20px;
+  padding: clamp(24px, 5vh, 52px) clamp(18px, 5vw, 68px) max(22px, env(safe-area-inset-bottom));
+  background:
+    radial-gradient(ellipse at 11% 17%, #9ed6d5, transparent 62%),
+    linear-gradient(120deg, #c0e5e2, #e5f3f1 59%, #b7dddd);
+}
+.student-login-content { width: min(100%, 1230px); }
+.student-login-shell {
+  display: grid;
+  grid-template-columns: minmax(0, 512px) minmax(0, 462px);
+  align-items: center;
+  justify-content: center;
+  gap: clamp(29px, calc(25vw - 133px), 177px);
+}
+.student-signin {
+  display: flex;
+  width: min(100%, 462px);
+  min-width: 0;
+  flex-direction: column;
+  gap: 13px;
+  padding: 30px clamp(23px, 3.15vw, 42px) 33px;
+  border: 1px solid #d8e9e6;
+  border-radius: 21px;
+  background: #fff;
+  box-shadow: 0 14px 42px rgba(20, 79, 74, .10);
+}
+.student-login-tools { display: flex; justify-content: flex-end; }
+.student-signin-form { min-width: 0; }
+.student-signin h1 { margin: 0; color: #164743; font-size: clamp(26px, 2.6vw, 34px); font-weight: 625; letter-spacing: -.042em; line-height: 1.2; }
+.student-signin .auth-card-description { margin: 10px 0 25px; color: var(--muted); font-size: 15px; }
+.student-campus { display: grid; width: min(100%, 512px); min-width: 0; gap: 17px; }
+.student-campus-brand { display: grid; min-width: 0; justify-items: center; gap: 4px; text-align: center; }
+.student-campus-logo { display: block; width: clamp(196px, 19vw, 252px); max-width: 100%; height: auto; }
+.student-campus-name {
+  max-width: 42ch;
+  margin: 0;
+  color: #164944;
+  font-size: 13px;
+  font-weight: 760;
+  letter-spacing: .075em;
+  line-height: 1.45;
+  text-transform: uppercase;
+}
+.student-campus-card {
+  padding: clamp(23px, 3.4vw, 41px);
+  border: 1px solid #d7ebe7;
+  border-radius: 15px;
+  color: #154d47;
+  background: #f5fbfa;
+  box-shadow: 0 12px 33px rgba(16, 75, 69, .075);
+}
+.student-campus-card h2 { max-width: 15ch; margin: 0; font-size: clamp(29px, 3.45vw, 47px); font-weight: 750; letter-spacing: -.043em; line-height: 1.08; }
+.student-campus-description { margin: 15px 0 0; color: #4e6c65; font-size: 15px; line-height: 1.6; }
+.student-campus-features { display: grid; gap: 9px; margin: 23px 0 0; padding: 0; list-style: none; }
+.student-campus-features li { display: flex; min-width: 0; align-items: center; gap: 10px; color: #2d5a53; font-size: 14px; }
+.student-campus-features li > span { display: grid; width: 37px; height: 37px; flex: 0 0 auto; place-items: center; border: 1px solid #d8ebe6; border-radius: 9px; color: var(--brand-dark); background: #eaf6f3; }
+.student-login-footer { display: grid; gap: 3px; color: var(--muted); font-size: 13px; line-height: 1.5; text-align: center; }
+.student-login-footer p { margin: 0; }
+.student-login-footer-team { color: var(--brand-dark); font-weight: 650; }
+.auth-form { gap: 17px; }
+.form-field label, .dialog-label { color: var(--ink); font-size: 14px; }
+.form-field input, .dialog-input { border-color: var(--field-line); font-size: 16px; }
+.form-field input::placeholder { color: var(--muted); }
+.password-visibility { right: 3px; width: 44px; height: 44px; }
+.auth-help { display: inline-flex; min-height: 44px; align-items: center; gap: 7px; margin-top: 11px; padding-inline: 4px; border-radius: 6px; color: var(--brand-dark); font-size: 14px; font-weight: 650; cursor: pointer; }
+.auth-help:hover { text-decoration: underline; text-underline-offset: 3px; }
+.student-login-help {
+  width: 100%;
+  align-items: center;
+  gap: 10px;
+  margin-top: 22px;
+  padding: 11px 12px;
+  border: 1px solid #dcece7;
+  border-radius: 10px;
+  color: var(--brand-dark);
+  background: #f1f8f6;
+  line-height: 1.4;
+  text-align: start;
+}
+.student-login-help:hover { border-color: #bfdad3; background: #eaf5f1; text-decoration: none; }
+.student-login-help:hover strong { text-decoration: underline; text-underline-offset: 3px; }
+.student-login-help-icon { display: grid; width: 34px; height: 34px; flex: 0 0 auto; place-items: center; border-radius: 8px; background: #e1f0eb; }
+.student-login-help > span:last-child { display: grid; gap: 3px; }
+.student-login-help > span:last-child span { color: var(--muted); font-size: 12px; font-weight: 450; }
+.auth-notice { margin: 0; padding: 10px 12px; border-radius: 8px; color: #72500b; background: #fff7e4; font-size: 14px; }
+
+dialog.dialog-card { position: fixed; inset: 0; max-height: calc(100dvh - 28px); overflow: auto; margin: auto; border: 1px solid var(--line); }
+dialog::backdrop { background: rgba(17,43,39,.5); }
+.dialog-description { color: var(--muted); font-size: 15px; }
+.dialog-actions { flex-wrap: wrap; }
+.form-error { color: var(--danger); background: var(--danger-soft); }
+@media (max-width: 700px) {
+  .student-login { align-items: start; padding-top: max(18px, env(safe-area-inset-top)); }
+  .student-login-content { width: min(100%, 453px); }
+  .student-login-shell { grid-template-columns: minmax(0, 1fr); gap: 13px; }
+  .student-campus { width: 100%; }
+  .student-campus-brand { gap: 3px; padding: 2px 8px; }
+  .student-campus-logo { width: clamp(114px, 36vw, 154px); }
+  .student-campus-name { font-size: clamp(10px, 2.65vw, 12px); letter-spacing: .035em; }
+  .student-campus-card { display: none; }
+  .student-signin { gap: 10px; padding: 17px clamp(17px, 5.6vw, 30px) 23px; border-radius: 17px; }
+  .student-signin .auth-card-description { margin-bottom: 20px; }
+  .student-login-footer { font-size: 12px; }
+}
