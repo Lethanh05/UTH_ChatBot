@@ -1,5 +1,7 @@
 """Authenticated application endpoints calling the existing Portal logic directly."""
 
+from datetime import date
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
@@ -66,6 +68,12 @@ class ScheduleBody(BaseModel):
 def schedule(body: ScheduleBody, student: dict = Depends(authenticate_portal)):
     if not body.date:
         raise HTTPException(400, {"message": "Thiếu ngày cần xem"})
+    try:
+        valid_date = date.fromisoformat(body.date).isoformat() == body.date
+    except ValueError:
+        valid_date = False
+    if not valid_date:
+        raise HTTPException(400, {"message": "Ngày không hợp lệ. Dùng định dạng YYYY-MM-DD."})
     current = db.one("SELECT password, portal_verified FROM students WHERE id = %s", (student["id"],))
     if current is None:
         raise HTTPException(404, {"success": False, "message": "Không tìm thấy user"})
