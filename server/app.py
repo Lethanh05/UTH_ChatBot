@@ -46,6 +46,24 @@ def create_app():
         return {"status": "OK", "message": "UTH Chatbot Server đang hoạt động!",
                 "timestamp": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")}
 
+    @app.get("/api/ready")
+    def readiness():
+        try:
+            result = db.one("SELECT 1 AS ok")
+        except Exception:
+            logger.exception("Database readiness check failed")
+            return JSONResponse(
+                {"status": "NOT_READY", "database": "unavailable"},
+                status_code=503,
+            )
+
+        if isinstance(result, dict) and type(result.get("ok")) is int and result["ok"] == 1:
+            return {"status": "READY", "database": "ok"}
+        return JSONResponse(
+            {"status": "NOT_READY", "database": "unavailable"},
+            status_code=503,
+        )
+
     app.include_router(auth.router)
     app.include_router(conversations.router)
     app.include_router(messages.router)
