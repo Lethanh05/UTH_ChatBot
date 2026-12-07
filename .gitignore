@@ -18,7 +18,8 @@ Thumbs.db
 
 # Internal project notes, review screenshots, and local tests
 /docs/
-/tests/
+/tests/*
+!/tests/test_schedule_dates.py
 /server/requirements-dev.txt
 
 # Retired assets kept locally
