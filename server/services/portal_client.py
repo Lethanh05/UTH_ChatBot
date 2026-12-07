@@ -231,6 +231,21 @@ def _schedule_entries(value):
                 return _schedule_entries(child)
     raise ValueError("Unexpected Portal schedule format")
 
+
+def _schedule_status(value):
+    if value is True:
+        return "Tạm ngưng"
+    if value is False:
+        return "Bình thường"
+    if isinstance(value, str):
+        normalized = value.strip().casefold()
+        if normalized == "true":
+            return "Tạm ngưng"
+        if normalized == "false":
+            return "Bình thường"
+    return "Chưa rõ trạng thái"
+
+
 def get_portal_token(username, password):
     # 1. Kiểm tra Cache (nếu token còn hạn thì trả về luôn, không tốn request)
     if username in SESSION_STORE and time.time() < SESSION_STORE[username]["expires"]:
@@ -567,7 +582,7 @@ def get_schedule(req: LoginRequest, date: str, scope: str = "day"):
                         "ten_mon": c.get("tenMonHoc"),
                         "thoi_gian": f"{c.get('tuGio')} - {c.get('denGio')}",
                         "phong_hoc": c.get("tenPhong"),
-                        "trang_thai": "Tạm ngưng" if c.get("isTamNgung") else "Bình thường"
+                        "trang_thai": _schedule_status(c.get("isTamNgung"))
                     })
 
             def to_sort_key(item):

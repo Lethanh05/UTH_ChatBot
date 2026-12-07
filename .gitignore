@@ -20,6 +20,7 @@ Thumbs.db
 /docs/
 /tests/*
 !/tests/test_schedule_dates.py
+!/tests/test_portal_schedule_status.py
 /server/requirements-dev.txt
 
 # Retired assets kept locally
