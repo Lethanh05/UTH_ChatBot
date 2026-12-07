@@ -18,7 +18,10 @@ Thumbs.db
 
 # Internal project notes, review screenshots, and local tests
 /docs/
-/tests/
+/tests/*
+!/tests/test_knowledge_manifest.py
+!/tests/fixtures/
+!/tests/fixtures/knowledge_sources.sample.json
 /server/requirements-dev.txt
 
 # Retired assets kept locally
