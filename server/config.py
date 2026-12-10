@@ -18,13 +18,10 @@ class Settings:
     db_user: str = os.getenv("DB_USER", "root")
     db_password: str = os.getenv("DB_PASSWORD", "")
     db_name: str = os.getenv("DB_NAME", "uth_chatbot")
-    jwt_secret: str = os.getenv("JWT_SECRET", "")
     encryption_key: str = os.getenv("PORTAL_ENCRYPTION_KEY", "")
     gemini_api_key: str = os.getenv("GEMINI_API_KEY", "")
 
     def validate(self):
-        if not self.jwt_secret:
-            raise ValueError("JWT_SECRET is required in server/.env")
         if len(self.encryption_key.encode("utf-8")) != 32:
             raise ValueError("PORTAL_ENCRYPTION_KEY must contain exactly 32 UTF-8 bytes")
         if not self.db_name or "`" in self.db_name:

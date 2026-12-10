@@ -10,7 +10,8 @@ import Dialog from '../components/Dialog';
 import ScheduleTable from '../components/RichUI';
 import MessageContent from '../components/MessageContent';
 import ScheduleView from '../components/ScheduleView';
-import { apiErrorMessage, apiRequest } from '../lib/api';
+import { apiErrorMessage, apiRequest, sessionHasExpired } from '../lib/api';
+import { useSessionActivity } from '../lib/useSessionActivity';
 import { useLocale } from '../lib/useLocale';
 import uthLogo from '../assets/logo/uth-mark.png';
 import '../chat-theme.css';
@@ -34,14 +35,6 @@ const suggestedPrompts = [
 
 function scrollToLatest(list) {
   if (list) list.scrollTop = list.scrollHeight;
-}
-
-function savedStudent() {
-  try {
-    return JSON.parse(localStorage.getItem('student') || 'null');
-  } catch {
-    return null;
-  }
 }
 
 function savedTheme() {
@@ -90,7 +83,7 @@ function displayConversationTitle(title, t) {
     : title;
 }
 
-export default function Chat() {
+export default function Chat({ session }) {
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -100,13 +93,22 @@ export default function Chat() {
   const [conversations, setConversations] = useState([]);
   const [activeConversationId, setActiveConversationId] = useState(null);
   const [activeConversationMenuId, setActiveConversationMenuId] = useState(null);
-  const [student, setStudent] = useState(savedStudent);
+  const [student, setStudent] = useState(session.student);
   const [showUserMenu, setShowUserMenu] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [theme, setTheme] = useState(savedTheme);
   const [serverState, setServerState] = useState('checking');
   const [portalBusy, setPortalBusy] = useState(false);
+  const [logoutBusy, setLogoutBusy] = useState(false);
+  const [loginMethod, setLoginMethod] = useState(session.loginMethod);
+  const [portalDialog, setPortalDialog] = useState(false);
+  const [portalError, setPortalError] = useState('');
+  const [passwordSyncRequired, setPasswordSyncRequired] = useState(session.passwordSyncRequired);
+  const [passwordSyncPending, setPasswordSyncPending] = useState(session.passwordSyncPending);
+  const [guestTransferPending, setGuestTransferPending] = useState(session.guestConversationPending);
+  const [accessDecisionBusy, setAccessDecisionBusy] = useState(false);
+  const [accessDecisionError, setAccessDecisionError] = useState('');
   const [toast, setToast] = useState(null);
   const [dialog, setDialog] = useState(null);
   const [dialogBusy, setDialogBusy] = useState(false);
@@ -133,10 +135,11 @@ export default function Chat() {
     navigateRef.current = navigate;
   }, [navigate]);
 
-  const request = useCallback((path, options = {}) => apiRequest(path, {
-    ...options,
-    token: localStorage.getItem('token'),
-  }), []);
+  const request = useCallback((path, options = {}) => {
+    const headers = new Headers(options.headers);
+    headers.set('X-UTH-Student', String(session.student.id));
+    return apiRequest(path, { ...options, headers });
+  }, [session.student.id]);
 
   const notify = useCallback((text, kind = 'success', localizedKey = false) => {
     setToast({ text, kind, localizedKey });
@@ -145,14 +148,27 @@ export default function Chat() {
   }, []);
 
   const handleSessionError = useCallback((error, fromPortal = false) => {
-    const rejectedToken = error?.status === 403 && /^Token không hợp lệ/i.test(error.message);
-    const missingToken = error?.status === 401 && (!fromPortal || /^(Không tìm thấy token|Thiếu token đăng nhập)/i.test(error.message));
-    if (!rejectedToken && !missingToken) return false;
-    localStorage.removeItem('token');
-    localStorage.removeItem('student');
+    if (fromPortal && error?.payload?.code === 'portal_session_required') {
+      setStudent((current) => ({ ...current, portal_verified: 0 }));
+      return true;
+    }
+    if (!sessionHasExpired(error)) return false;
     navigateRef.current('/', { replace: true, state: { sessionExpired: true } });
     return true;
   }, []);
+  const updateAccess = useCallback((data) => {
+    setPasswordSyncRequired(data.passwordSyncRequired);
+    setPasswordSyncPending(data.passwordSyncPending);
+    setGuestTransferPending(data.guestConversationPending);
+  }, []);
+  const inspectSession = useCallback((data) => {
+    setStudent(data.student);
+    setLoginMethod(data.loginMethod);
+    updateAccess(data);
+  }, [updateAccess]);
+  useSessionActivity(request, handleSessionError, {
+    onSession: inspectSession, paused: portalBusy || accessDecisionBusy || logoutBusy,
+  });
 
   const loadMessages = useCallback(async (conversationId, signal) => {
     setIsMessagesLoading(true);
@@ -239,6 +255,7 @@ export default function Chat() {
   const title = displayConversationTitle(activeConversation?.title, t);
   const isPortalVerified = Boolean(Number(student?.portal_verified || 0));
   const busy = isLoading || isCreatingConversation || isMessagesLoading || isBooting;
+  const accessDecision = portalDialog || isBooting ? null : passwordSyncPending ? 'sync' : guestTransferPending ? 'transfer' : null;
 
   const filteredConversations = useMemo(() => conversations.filter((item) => (
     String(item.title || '').toLocaleLowerCase().includes(searchTerm.trim().toLocaleLowerCase())
@@ -439,12 +456,14 @@ export default function Chat() {
     }
   };
 
-  const verifyPortal = async () => {
+  const verifyPortal = async (password) => {
     setPortalBusy(true);
-    setShowUserMenu(false);
-    setMobileNavOpen(false);
+    setPortalError('');
     try {
-      const data = await request('/portal/authenticate', { method: 'POST' });
+      const data = await request('/portal/authenticate', {
+        method: 'POST',
+        body: JSON.stringify({ password }),
+      });
       const serverStudent = data.student || {};
       const updatedStudent = {
         ...student,
@@ -454,19 +473,87 @@ export default function Chat() {
         portal_verified: Number(serverStudent.portal_verified ?? data.verified ?? 0),
       };
       setStudent(updatedStudent);
-      localStorage.setItem('student', JSON.stringify(updatedStudent));
-      notify(data.success ? t('verificationSuccess') : t('verificationFailed'), data.success ? 'success' : 'error');
+      setLoginMethod('portal');
+      updateAccess(data);
+      setPortalDialog(false);
+      notify('verificationSuccess', 'success', true);
     } catch (error) {
-      if (!handleSessionError(error, true)) notify('verificationFailed', 'error', true);
+      if (handleSessionError(error, true)) return;
+      const code = error?.payload?.code;
+      const message = {
+        portal_invalid_credentials: 'portalInvalidCredentials',
+        portal_identity_mismatch: 'portalIdentityMismatch',
+        portal_unavailable: 'portalUnavailable',
+      }[code] || 'verificationFailed';
+      setPortalError(message);
     } finally {
       setPortalBusy(false);
     }
   };
 
-  const handleLogout = () => {
-    localStorage.removeItem('token');
-    localStorage.removeItem('student');
-    navigate('/', { replace: true });
+  const startPortalVerification = () => {
+    setShowUserMenu(false);
+    setMobileNavOpen(false);
+    setPortalError('');
+    setAccessDecisionError('');
+    setPortalDialog(true);
+  };
+
+  const applyAccessDecision = async (accept) => {
+    if (accessDecisionBusy || !accessDecision) return;
+    const syncing = accessDecision === 'sync';
+    setAccessDecisionBusy(true);
+    setAccessDecisionError('');
+    try {
+      const data = await request(syncing ? '/portal/password-sync' : '/auth/guest/transfer', {
+        method: 'POST', body: JSON.stringify(syncing ? { confirm: accept } : { save: accept, language: locale }),
+      });
+      if (syncing) {
+        setPasswordSyncPending(false);
+        if (accept) setPasswordSyncRequired(false);
+        notify(accept ? 'passwordSyncDone' : 'passwordSyncDeferred', 'success', true);
+      } else {
+        setGuestTransferPending(false);
+        if (accept && data.conversationId) {
+          await loadConversations();
+          await loadMessages(data.conversationId);
+          if (showingSchedule) navigate('/chat');
+          notify('guestTransferDone', 'success', true);
+        } else if (accept) {
+          notify('guestTransferExpired', 'error', true);
+        }
+      }
+    } catch (error) {
+      if (handleSessionError(error)) return;
+      if (error.payload?.code === 'password_sync_expired') {
+        setPasswordSyncPending(false);
+        setPortalDialog(true);
+        setPortalError('passwordSyncExpired');
+      } else {
+        setAccessDecisionError('actionFailed');
+      }
+    } finally {
+      setAccessDecisionBusy(false);
+    }
+  };
+
+  const submitPortalPassword = (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const password = new FormData(form).get('portalPassword');
+    form.reset();
+    void verifyPortal(password);
+  };
+
+  const handleLogout = async () => {
+    setLogoutBusy(true);
+    try {
+      await request('/auth/logout', { method: 'POST' });
+      navigate('/', { replace: true });
+    } catch (error) {
+      if (!handleSessionError(error)) notify('logoutFailed', 'error', true);
+      setLogoutBusy(false);
+    }
   };
 
   const copyMessage = useCallback(async (text) => {
@@ -539,12 +626,12 @@ export default function Chat() {
               <div className={`portal-account-state ${isPortalVerified ? 'is-verified' : 'is-unverified'}`}>
                 <span className="status-dot" />{isPortalVerified ? t('portalVerified') : t('portalNotVerified')}
               </div>
-              {!isPortalVerified && (
-                <button className="account-action" onClick={verifyPortal} disabled={portalBusy}>
-                  <ShieldCheck size={16} />{portalBusy ? t('verifyingPortal') : t('verifyPortal')}
+              {(!isPortalVerified || passwordSyncRequired) && (
+                <button className="account-action" onClick={startPortalVerification} disabled={portalBusy}>
+                  <ShieldCheck size={16} />{t(passwordSyncRequired ? 'passwordSyncTitle' : 'verifyPortal')}
                 </button>
               )}
-              <button className="account-action account-logout" onClick={handleLogout}><LogOut size={16} />{t('logout')}</button>
+              <button className="account-action account-logout" onClick={handleLogout} disabled={logoutBusy}><LogOut size={16} />{t('logout')}</button>
             </div>
           )}
           <button className="account-trigger" onClick={() => setShowUserMenu((value) => !value)} aria-expanded={showUserMenu} aria-label={t('account')}>
@@ -612,8 +699,11 @@ export default function Chat() {
           </div>
         </header>
 
+        {loginMethod === 'fallback' && (
+          <p className="auth-notice login-fallback-notice" role="status">{t('fallbackNotice')}</p>
+        )}
         {showingSchedule ? (
-          <ScheduleView request={request} verified={isPortalVerified} verifying={portalBusy} onVerify={verifyPortal} onSessionError={handleSessionError} />
+          <ScheduleView request={request} verified={isPortalVerified} verifying={portalBusy} onVerify={startPortalVerification} onSessionError={handleSessionError} />
         ) : <>
         <div className="conversation-scroll" ref={conversationScrollRef} aria-label={t('history')}
           onScroll={(event) => {
@@ -725,6 +815,35 @@ export default function Chat() {
         <span className="toast-indicator" aria-hidden="true">{toast.kind === 'error' ? '!' : <Check size={15} />}</span><span>{toast.localizedKey ? t(toast.text) : toast.text}</span>
         <button onClick={() => setToast(null)} aria-label={t('close')}><X size={15} /></button>
       </div>}
+
+      {portalDialog && <Dialog onClose={() => !portalBusy && setPortalDialog(false)} labelledBy="portal-heading">
+        <div className="dialog-icon"><ShieldCheck size={19} /></div>
+        <h2 id="portal-heading">{t('verifyPortal')}</h2>
+        <form onSubmit={submitPortalPassword}>
+          <label className="dialog-label" htmlFor="verify-portal-password">{t('portalPassword')}</label>
+          <input id="verify-portal-password" name="portalPassword" type="password" className="dialog-input" data-dialog-focus autoComplete="off" required maxLength={1024} disabled={portalBusy} />
+          {portalError && <p className="form-error" role="alert">{t(portalError)}</p>}
+          <div className="dialog-actions">
+            <button type="button" className="button-secondary" onClick={() => setPortalDialog(false)} disabled={portalBusy}>{t('cancel')}</button>
+            <button type="submit" className="button-primary" disabled={portalBusy}>{t(portalBusy ? 'verifyingPortal' : 'verifyPortal')}</button>
+          </div>
+        </form>
+      </Dialog>}
+
+      {accessDecision && <Dialog key={accessDecision} onClose={() => {}} labelledBy="access-decision-heading">
+        <div className="dialog-icon"><ShieldCheck size={19} /></div>
+        <h2 id="access-decision-heading">{t(accessDecision === 'sync' ? 'passwordSyncTitle' : 'guestTransferTitle')}</h2>
+        <p className="dialog-description">{t(accessDecision === 'sync' ? 'passwordSyncHint' : 'guestTransferHint')}</p>
+        {accessDecisionError && <p className="form-error" role="alert">{t(accessDecisionError)}</p>}
+        <div className="dialog-actions">
+          <button type="button" data-dialog-focus className="button-secondary" disabled={accessDecisionBusy} onClick={() => applyAccessDecision(false)}>
+            {t(accessDecision === 'sync' ? 'passwordSyncLater' : 'guestTransferDiscard')}
+          </button>
+          <button type="button" className="button-primary" disabled={accessDecisionBusy} onClick={() => applyAccessDecision(true)}>
+            {t(accessDecision === 'sync' ? 'passwordSyncConfirm' : 'guestTransferSave')}
+          </button>
+        </div>
+      </Dialog>}
 
       {dialog?.type === 'rename' && <Dialog onClose={() => closeConversationDialog()} labelledBy="rename-heading">
         <div className="dialog-icon"><Pencil size={19} /></div>

@@ -10,6 +10,10 @@ export class ApiError extends Error {
   }
 }
 
+export function sessionHasExpired(error) {
+  return ['session_required', 'session_expired', 'session_changed'].includes(error?.payload?.code);
+}
+
 function getPayloadMessage(payload) {
   if (typeof payload?.message === 'string') return payload.message;
   if (typeof payload?.detail === 'string') return payload.detail;
@@ -18,17 +22,17 @@ function getPayloadMessage(payload) {
 }
 
 export async function apiRequest(path, options = {}) {
-  const { token, headers: customHeaders, ...requestOptions } = options;
+  const { headers: customHeaders, ...requestOptions } = options;
   const headers = new Headers(customHeaders || {});
   headers.set('Accept', 'application/json');
+  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(requestOptions.method)) headers.set('X-UTH-Request', '1');
   if (requestOptions.body && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
-  if (token) headers.set('Authorization', `Bearer ${token}`);
 
   let response;
   try {
-    response = await fetch(`${API_URL}${path}`, { ...requestOptions, headers });
+    response = await fetch(`${API_URL}${path}`, { ...requestOptions, credentials: 'include', headers });
   } catch (error) {
     throw new ApiError(error?.message || 'Network request failed');
   }
@@ -52,7 +56,7 @@ export async function apiRequest(path, options = {}) {
 
 export function apiErrorMessage(error, locale, fallback) {
   if (locale === 'en') {
-    if (error?.status === 401) return 'Your session has expired. Please sign in again.';
+    if (sessionHasExpired(error)) return 'Your session has expired. Please sign in again.';
     if (error?.status === 403) return 'You do not have permission to perform this action.';
     if (!error?.status) return 'Could not reach the server. Check your connection and try again.';
     return fallback || 'The request could not be completed. Please try again.';

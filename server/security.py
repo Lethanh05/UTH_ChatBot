@@ -1,15 +1,71 @@
-"""JWT and AES compatibility with the existing account database."""
+"""App credentials and compatibility with legacy password records."""
 
+import hashlib
+import hmac
 import os
-from datetime import datetime, timedelta, timezone
+from threading import BoundedSemaphore
 
 import bcrypt
-import jwt
 from cryptography.hazmat.primitives import padding
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from fastapi import HTTPException, Request
 
 from server.config import settings
+from server.database import db
+from server.services.app_sessions import read_session
+
+
+_password_workers = BoundedSemaphore(4)
+
+
+def _password_digest(password: str, salt: bytes) -> bytes:
+    with _password_workers:
+        return hashlib.scrypt(password.encode("utf-8"), salt=salt, n=2**15, r=8, p=3, maxmem=64 * 1024**2, dklen=32)
+
+
+def hash_app_password(password: str) -> str:
+    salt = os.urandom(16)
+    return "$".join(("scrypt-v1", salt.hex(), _password_digest(password, salt).hex()))
+
+
+def app_password_matches(password: str, stored: str) -> bool:
+    if stored.startswith(("$2a$", "$2b$", "$2y$")):
+        return legacy_password_matches(password, stored)
+    try:
+        scheme, salt_hex, digest_hex = stored.split("$")
+        salt, digest = bytes.fromhex(salt_hex), bytes.fromhex(digest_hex)
+        if scheme != "scrypt-v1" or len(salt) != 16 or len(digest) != 32:
+            return False
+        return hmac.compare_digest(_password_digest(password, salt), digest)
+    except (ValueError, UnicodeError):
+        return False
+
+
+def upgrade_legacy_password(password: str, stored: str | None) -> str | None:
+    if not stored:
+        return None
+    if stored.startswith(("$2a$", "$2b$", "$2y$")):
+        # Preserve bcrypt's original 72-byte semantics until the password is changed.
+        return stored if legacy_password_matches(password, stored) else None
+    try:
+        matches = hmac.compare_digest(password.encode("utf-8"), decrypt(stored).encode("utf-8"))
+    except (ValueError, TypeError, UnicodeError):
+        return None
+    return hash_app_password(password) if matches else None
+
+
+def same_app_password(student, password, *, connection):
+    if student["app_password_hash"]:
+        return app_password_matches(password, student["app_password_hash"])
+    upgraded = upgrade_legacy_password(password, student["password"])
+    if upgraded:
+        db.execute("UPDATE students SET app_password_hash = %s, password = NULL WHERE id = %s",
+                   (upgraded, student["id"]), connection=connection)
+    return bool(upgraded)
+
+
+def is_retired_admin(mssv: str) -> bool:
+    return mssv.strip().casefold() == "admin"
 
 
 def encrypt(text: str) -> str:
@@ -39,37 +95,9 @@ def legacy_password_matches(password: str, stored: str) -> bool:
         return False
 
 
-def create_token(student_id: int, mssv: str, display_name: str) -> str:
-    now = datetime.now(timezone.utc)
-    return jwt.encode(
-        {"id": student_id, "mssv": mssv, "display_name": display_name,
-         "iat": now, "exp": now + timedelta(hours=24)},
-        settings.jwt_secret, algorithm="HS256",
-    )
-
-
-def _decode(token: str) -> dict:
-    return jwt.decode(token, settings.jwt_secret, algorithms=["HS256"])
-
-
 def authenticate(request: Request) -> dict:
-    header = request.headers.get("authorization", "")
-    pieces = header.split(" ")
-    token = pieces[1] if len(pieces) > 1 else ""
-    if not token:
-        raise HTTPException(401, {"success": False, "message": "Không tìm thấy token. Vui lòng đăng nhập."})
-    try:
-        return _decode(token)
-    except jwt.InvalidTokenError:
-        raise HTTPException(403, {"success": False, "message": "Token không hợp lệ hoặc đã hết hạn."}) from None
-
-
-def authenticate_portal(request: Request) -> dict:
-    header = request.headers.get("authorization", "")
-    token = header.split(" ", 1)[1] if header.startswith("Bearer ") else header
-    if not token:
-        raise HTTPException(401, {"message": "Thiếu token đăng nhập"})
-    try:
-        return _decode(token)
-    except jwt.InvalidTokenError:
-        raise HTTPException(403, {"message": "Token không hợp lệ"}) from None
+    student = read_session(request, activity=request.method in {"POST", "PATCH", "DELETE"})
+    if student["login_method"] == "guest" or not student["mssv"] or is_retired_admin(student["mssv"]):
+        raise HTTPException(403, {"success": False, "code": "student_session_required",
+                                  "message": "Cần đăng nhập tài khoản sinh viên."})
+    return student
