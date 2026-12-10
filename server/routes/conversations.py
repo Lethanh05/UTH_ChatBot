@@ -56,7 +56,7 @@ def create_conversation(body: ConversationBody = ConversationBody(), student: di
 def get_conversation(conversation_id: str, student: dict = Depends(authenticate)):
     conversation = owned_conversation(conversation_id, student)
     messages = db.all(
-        "SELECT id, role, text, type, data, created_at FROM messages WHERE conversation_id = %s ORDER BY created_at ASC",
+        "SELECT id, role, text, type, data, created_at FROM messages WHERE conversation_id = %s ORDER BY created_at ASC, id ASC",
         (conversation_id,),
     )
     for message in messages:

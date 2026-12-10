@@ -1,5 +1,6 @@
-"""MySQL access with the same schema, bootstrap, and account seed."""
+"""MySQL access and additive schema migrations."""
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 import pymysql
@@ -7,7 +8,6 @@ from sqlalchemy import create_engine
 from sqlalchemy.engine import URL
 
 from server.config import settings
-from server.security import encrypt
 
 
 @dataclass
@@ -25,8 +25,23 @@ class Database:
             connect_args={"charset": "utf8mb4", "autocommit": True},
         )
 
-    def _query(self, sql, params=(), fetch=None):
+    @contextmanager
+    def transaction(self):
         connection = self.engine.raw_connection()
+        try:
+            connection.begin()
+            yield connection
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            connection.close()
+
+    def _query(self, sql, params=(), fetch=None, *, connection=None):
+        owns_connection = connection is None
+        if owns_connection:
+            connection = self.engine.raw_connection()
         try:
             with connection.cursor(pymysql.cursors.DictCursor) as cursor:
                 cursor.execute(sql, params)
@@ -36,16 +51,17 @@ class Database:
                     return cursor.fetchone()
                 return WriteResult(cursor.lastrowid, cursor.rowcount)
         finally:
-            connection.close()
+            if owns_connection:
+                connection.close()
 
-    def all(self, sql, params=()):
-        return self._query(sql, params, "all")
+    def all(self, sql, params=(), *, connection=None):
+        return self._query(sql, params, "all", connection=connection)
 
-    def one(self, sql, params=()):
-        return self._query(sql, params, "one")
+    def one(self, sql, params=(), *, connection=None):
+        return self._query(sql, params, "one", connection=connection)
 
-    def execute(self, sql, params=()):
-        return self._query(sql, params)
+    def execute(self, sql, params=(), *, connection=None):
+        return self._query(sql, params, connection=connection)
 
     def close(self):
         self.engine.dispose()
@@ -69,27 +85,71 @@ class Database:
             self.execute(statement)
         for table, column, definition in (
             ("students", "portal_verified", "TINYINT(1) NOT NULL DEFAULT 0"),
+            ("students", "app_password_hash", "VARCHAR(255) NULL"),
+            ("app_sessions", "portal_confirmed", "TINYINT(1) NOT NULL DEFAULT 0"),
             ("conversations", "is_pinned", "TINYINT(1) NOT NULL DEFAULT 0"),
             ("conversations", "pinned_at", "TIMESTAMP NULL DEFAULT NULL"),
         ):
             if not self.one(f"SHOW COLUMNS FROM {table} LIKE %s", (column,)):
-                self.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
-        if not self.one("SELECT id FROM students WHERE mssv = %s", ("admin",)):
-            self.execute(
-                "INSERT INTO students (mssv, password, display_name, faculty, portal_verified) "
-                "VALUES (%s, %s, %s, %s, %s)", ("admin", encrypt("123456"), "Admin", None, 0),
-            )
+                try:
+                    self.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+                except pymysql.err.OperationalError as error:
+                    if error.args[0] != 1060:  # Another startup added the column.
+                        raise
+        legacy_password = self.one("SHOW COLUMNS FROM students LIKE 'password'")
+        if legacy_password["Null"] == "NO":
+            self.execute("ALTER TABLE students MODIFY COLUMN password VARCHAR(255) NULL")
 
 
 TABLES = (
     """CREATE TABLE IF NOT EXISTS students (
         id INT AUTO_INCREMENT PRIMARY KEY,
         mssv VARCHAR(20) UNIQUE NOT NULL,
-        password VARCHAR(255) NOT NULL,
+        password VARCHAR(255) NULL,
+        app_password_hash VARCHAR(255) NULL,
         display_name VARCHAR(100) NOT NULL,
         faculty VARCHAR(100),
         portal_verified TINYINT(1) NOT NULL DEFAULT 0,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )""",
+    """CREATE TABLE IF NOT EXISTS student_portal_access (
+        student_id INT PRIMARY KEY,
+        verified_at DATETIME(6) NOT NULL,
+        fallback_enabled TINYINT(1) NOT NULL DEFAULT 0,
+        session_token BLOB NULL,
+        session_expires_at DATETIME(6) NULL,
+        FOREIGN KEY (student_id) REFERENCES students(id) ON DELETE CASCADE
+    )""",
+    """CREATE TABLE IF NOT EXISTS app_sessions (
+        token_hash BINARY(32) PRIMARY KEY,
+        student_id INT NULL,
+        login_method ENUM('portal', 'fallback', 'guest') NOT NULL,
+        portal_confirmed TINYINT(1) NOT NULL DEFAULT 0,
+        created_at DATETIME(6) NOT NULL,
+        expires_at DATETIME(6) NOT NULL,
+        idle_expires_at DATETIME(6) NULL,
+        INDEX session_expiry (expires_at),
+        INDEX session_idle_expiry (idle_expires_at),
+        FOREIGN KEY (student_id) REFERENCES students(id) ON DELETE CASCADE
+    )""",
+    """CREATE TABLE IF NOT EXISTS app_password_sync (
+        student_id INT PRIMARY KEY,
+        session_hash BINARY(32) NOT NULL,
+        candidate_hash VARCHAR(255) NOT NULL,
+        expires_at DATETIME(6) NOT NULL,
+        INDEX password_sync_expiry (expires_at),
+        FOREIGN KEY (student_id) REFERENCES students(id) ON DELETE CASCADE,
+        FOREIGN KEY (session_hash) REFERENCES app_sessions(token_hash) ON DELETE CASCADE ON UPDATE CASCADE
+    )""",
+    """CREATE TABLE IF NOT EXISTS guest_turns (
+        id BIGINT AUTO_INCREMENT PRIMARY KEY,
+        session_hash BINARY(32) NOT NULL,
+        question TEXT NOT NULL,
+        answer TEXT NOT NULL,
+        expires_at DATETIME(6) NULL,
+        INDEX guest_turn_order (session_hash, id),
+        INDEX guest_turn_expiry (expires_at),
+        FOREIGN KEY (session_hash) REFERENCES app_sessions(token_hash) ON DELETE CASCADE ON UPDATE CASCADE
     )""",
     """CREATE TABLE IF NOT EXISTS conversations (
         id INT AUTO_INCREMENT PRIMARY KEY,
