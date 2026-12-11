@@ -10,7 +10,7 @@ import Dialog from '../components/Dialog';
 import ScheduleTable from '../components/RichUI';
 import MessageContent from '../components/MessageContent';
 import ScheduleView from '../components/ScheduleView';
-import { apiErrorMessage, apiRequest, sessionHasExpired } from '../lib/api';
+import { apiErrorMessage, apiRequest, chatInputErrorKey, sessionHasExpired } from '../lib/api';
 import { useSessionActivity } from '../lib/useSessionActivity';
 import { useLocale } from '../lib/useLocale';
 import uthLogo from '../assets/logo/uth-mark.png';
@@ -368,6 +368,14 @@ export default function Chat({ session }) {
       await loadConversations();
     } catch (error) {
       if (handleSessionError(error)) return;
+      const inputError = chatInputErrorKey(error);
+      if (inputError) {
+        setMessages((previous) => previous.filter((message) => message.id !== clientId));
+        setInput((draft) => draft || text);
+        notify(inputError, 'error', true);
+        composerRef.current?.focus();
+        return;
+      }
       setMessages((previous) => {
         const failed = {
           id: clientId, role: 'user', text, type: 'TEXT', created_at: sentAt,
@@ -800,6 +808,7 @@ export default function Chat({ session }) {
               placeholder={t('chatPlaceholder')}
               rows={1}
               aria-label={t('chatPlaceholder')}
+              aria-describedby="chat-privacy-hint"
               disabled={isCreatingConversation || isMessagesLoading || isBooting}
             />
             <button className="send-button" type="submit" disabled={busy || !input.trim()} aria-label={t('send')} title={t('send')}>
@@ -807,6 +816,7 @@ export default function Chat({ session }) {
             </button>
           </form>
           <div className="composer-hints"><span>{t('pressEnter')}</span><span>{t('aiDisclaimer')}</span></div>
+          <p className="composer-privacy-hint" id="chat-privacy-hint">{t('chatPrivacyHint')}</p>
         </footer>
         </>}
       </section>

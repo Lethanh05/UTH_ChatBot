@@ -2,42 +2,33 @@
 
 import logging
 import re
-import time
 from datetime import datetime, timezone
 
-import httpx
 from fastapi import HTTPException
 
-from server.config import settings
+from server.services.ai_provider import AIUnavailable, ask_model
 from server.services.portal_access import get_schedule_for_student, portal_session_required
 
 logger = logging.getLogger(__name__)
-GEMINI_MODELS = ("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-3-flash", "gemini-3.1-flash-lite")
 
 
-def generate_with_gemini_fallback(prompt):
-    if not settings.gemini_api_key:
-        raise RuntimeError("MISSING_GEMINI_API_KEY")
-    last_error = None
-    with httpx.Client(timeout=120) as client:
-        for model in GEMINI_MODELS:
-            try:
-                response = client.post(
-                    f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-                    headers={"x-goog-api-key": settings.gemini_api_key},
-                    json={"contents": [{"role": "user", "parts": [{"text": prompt}]}]},
-                )
-                response.raise_for_status()
-                candidates = response.json().get("candidates") or []
-                if not candidates:
-                    raise RuntimeError("Gemini returned no response candidate")
-                parts = candidates[0].get("content", {}).get("parts", [])
-                return "".join(part.get("text", "") for part in parts if not part.get("thought"))
-            except (httpx.HTTPError, ValueError, RuntimeError) as error:
-                last_error = error
-                if isinstance(error, httpx.HTTPStatusError) and error.response.status_code in (429, 503):
-                    time.sleep(1.2)
-    raise last_error or RuntimeError("Khong the goi Gemini")
+def generate_study_text(prompt):
+    reply = ask_model(prompt)
+    if reply.calls or not reply.text:
+        raise AIUnavailable("unavailable")
+    return reply.text
+
+
+def ai_failure_message(error, language):
+    messages = {
+        "disabled": ("Study AI has not been enabled for this deployment.", "Bản chạy này chưa bật AI hỗ trợ học tập."),
+        "input_limit": ("This question is too long for the configured AI limit. Please shorten it.",
+                        "Câu hỏi vượt giới hạn gửi AI. Bạn thử viết ngắn hơn nhé."),
+        "rate_limit": ("Study AI has reached its request limit. Please try again later.",
+                       "AI đã chạm giới hạn yêu cầu. Bạn thử lại sau nhé."),
+        "unavailable": ("Study AI is temporarily unavailable.", "Trợ lý học tập hiện chưa khả dụng."),
+    }
+    return messages.get(str(error), messages["unavailable"])[0 if language == "en" else 1]
 
 
 def is_schedule_query(message):
@@ -70,20 +61,31 @@ def text_response(text):
     return {"text": text, "type": "TEXT", "data": None}
 
 
+def study_prompt(question, language):
+    instruction = (
+        "You are a study assistant for Ho Chi Minh City University of Transport (UTH). "
+        "Answer general academic questions clearly and concisely. You have no access to private student records. "
+        "For personal records, direct the student to the appropriate signed-in app feature or the university Portal. "
+        "For UTH-specific requirements, say that you need a verified university source. Do not invent policies or official links. "
+    )
+    if language == "en":
+        return f"{instruction}\nReply in English.\nStudent question: {question}"
+    return f'{instruction}\nTrả lời bằng tiếng Việt, xưng hô "mình" và "bạn".\nCâu hỏi: {question}'
+
+
+def general_study_reply(question, language):
+    try:
+        answer = generate_study_text(study_prompt(question, language))
+    except AIUnavailable as error:
+        return text_response(ai_failure_message(error, language))
+    return text_response(answer[:16000])
+
+
 def generate_guest_answer(text, language):
     if is_schedule_query(text):
         return ("Sign in and verify your Portal account to view your personal schedule." if language == "en"
                 else "Bạn cần đăng nhập và xác thực Portal để xem lịch học cá nhân.")
-    instruction = (
-        "You are a study assistant for a guest with no student identity or access to private student data. "
-        "Answer general study questions clearly. If asked for personal student data, explain it requires signing in. "
-        + ("Reply in English." if language == "en" else "Reply in Vietnamese.")
-    )
-    try:
-        return generate_with_gemini_fallback(f"{instruction}\nQuestion: {text}")
-    except Exception:
-        return ("The study assistant is temporarily unavailable." if language == "en"
-                else "Trợ lý học tập hiện chưa khả dụng.")
+    return general_study_reply(text, language)["text"]
 
 
 def generate_bot_response(user_message, student, language="vi", *, portal_confirmed=False):
@@ -134,24 +136,4 @@ def generate_bot_response(user_message, student, language="vi", *, portal_confir
             logger.warning("Portal schedule lookup failed (%s)", type(error).__name__)
             return text_response("The schedule is unavailable because UTH Portal or the network is having a problem. Please try again later."
                                  if language == "en" else "Không thể lấy lịch học lúc này do Portal hoặc kết nối đang gặp sự cố. Bạn thử lại sau nhé.")
-    try:
-        prompt = (
-            ("You are the virtual assistant for students at Ho Chi Minh City University of Transport (UTH).\n"
-             f"The student asking is {name} (student ID: {student['mssv']}, program: {faculty}).\n"
-             "Only provide personal information about the signed-in student. If asked for another student's information, politely refuse and ask them to sign in to the appropriate account.\n"
-             "Reply in English, warmly and concisely. Address the student as you. Greet them only in the first interaction and do not repeat their name or student ID in later answers.\n"
-             f"Student question: {user_message}") if language == "en" else
-            ("Bạn là trợ lý ảo hỗ trợ sinh viên Trường Đại học Giao thông Vận tải Thành phố Hồ Chí Minh (UTH). \n"
-            f"    Người đang hỏi bạn là sinh viên tên {name} (MSSV: {student['mssv']}, ngành: {faculty}). \n"
-            "    Bạn chỉ được phép trả thông tin cá nhân của chính sinh viên đang đăng nhập này. Nếu người dùng hỏi thông tin của sinh viên khác, hãy từ chối lịch sự và yêu cầu họ đăng nhập tài khoản tương ứng.\n"
-            '    Hãy trả lời thân thiện, ngắn gọn, đúng trọng tâm và xưng hô "mình" và "bạn". Chỉ chào hỏi lần đầu tiên và không cần nhắc lại tên/MSSV ở các câu trả lời sau. \n'
-            f"    Câu hỏi của sinh viên: {user_message}")
-        )
-        return text_response(generate_with_gemini_fallback(prompt))
-    except Exception as error:
-        logger.warning("Gemini request failed (%s)", type(error).__name__)
-        if "MISSING_GEMINI_API_KEY" in str(error):
-            return text_response("The AI service is not configured with GEMINI_API_KEY." if language == "en"
-                                 else "Hệ thống AI chưa được cấu hình GEMINI_API_KEY.")
-        return text_response(f"The AI assistant is temporarily unavailable. You are signed in as {name} ({student['mssv']})."
-                             if language == "en" else f"Mình đang tạm lỗi AI, nhưng vẫn xác nhận bạn là {name} ({student['mssv']}).")
+    return general_study_reply(user_message, language)

@@ -4,7 +4,7 @@ import { Languages, Send, Trash2 } from 'lucide-react';
 import Brand from '../components/Brand';
 import Dialog from '../components/Dialog';
 import MessageContent from '../components/MessageContent';
-import { apiRequest, sessionHasExpired } from '../lib/api';
+import { apiRequest, chatInputErrorKey, sessionHasExpired } from '../lib/api';
 import { useSessionActivity } from '../lib/useSessionActivity';
 import { useLocale } from '../lib/useLocale';
 import '../chat-theme.css';
@@ -55,7 +55,7 @@ export default function Guest({ guestContext }) {
       setInput('');
     } catch (requestError) {
       if (sessionHasExpired(requestError)) endExpiredSession();
-      else setError(requestError.payload?.code === 'guest_chat_full' ? 'guestChatFull' : 'serverUnavailable');
+      else setError(chatInputErrorKey(requestError) || (requestError.payload?.code === 'guest_chat_full' ? 'guestChatFull' : 'serverUnavailable'));
     } finally {
       setPending(false);
     }
@@ -129,11 +129,13 @@ export default function Guest({ guestContext }) {
           {error && <p className="form-error" role="alert">{t(error)}</p>}
           <form className="composer-shell" onSubmit={send}>
             <textarea value={input} onChange={(event) => setInput(event.target.value)} rows={1} maxLength={4000}
-              placeholder={t('chatPlaceholder')} aria-label={t('chatPlaceholder')} disabled={pending || loading} />
+              placeholder={t('chatPlaceholder')} aria-label={t('chatPlaceholder')} aria-describedby="guest-chat-privacy-hint"
+              disabled={pending || loading} />
             <button className="send-button" type="submit" disabled={pending || loading || !input.trim()} aria-label={t('send')}>
               <Send size={18} aria-hidden="true" />
             </button>
           </form>
+          <p className="composer-privacy-hint" id="guest-chat-privacy-hint">{t('chatPrivacyHint')}</p>
         </footer>
       </section>
       {showClear && <Dialog onClose={() => !pending && setShowClear(false)} labelledBy="clear-guest-heading">

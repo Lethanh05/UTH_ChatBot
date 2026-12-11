@@ -14,6 +14,12 @@ export function sessionHasExpired(error) {
   return ['session_required', 'session_expired', 'session_changed'].includes(error?.payload?.code);
 }
 
+export function chatInputErrorKey(error) {
+  if (error?.payload?.code === 'private_message_input') return 'removePrivateChatData';
+  if (error?.payload?.code === 'personal_account_scope') return 'ownAccountOnly';
+  return null;
+}
+
 function getPayloadMessage(payload) {
   if (typeof payload?.message === 'string') return payload.message;
   if (typeof payload?.detail === 'string') return payload.detail;

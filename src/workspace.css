@@ -228,6 +228,7 @@ html, body, #root { min-width: 0; }
 .send-button { width: 44px; height: 44px; }
 .send-button:disabled { color: #4f6762; background: #e4eeeb; opacity: 1; }
 .composer-hints { color: var(--muted); font-size: 12px; }
+.composer-privacy-hint { width: min(100%, var(--reading-width)); margin: 6px auto 0; color: var(--muted); font-size: 12px; text-align: center; }
 .jump-latest { position: absolute; right: clamp(14px,5vw,65px); bottom: calc(100% + 5px); box-shadow: var(--shadow); }
 
 /* Schedule, dialogs and smaller screens */

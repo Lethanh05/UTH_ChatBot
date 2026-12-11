@@ -9,6 +9,7 @@ from server.security import authenticate, hash_app_password, is_retired_admin, s
 from server.services.app_sessions import (
     FALLBACK_WINDOW, end_session, guest_context, issue_session, read_session, renew_remembered_session, require_guest, utc_now,
 )
+from server.services.chat_privacy import check_chat_input
 from server.services.chatbot import generate_guest_answer
 from server.services.guest_chat import (
     clear_guest_messages, complete_guest_transfer, guest_messages, guest_transfer_pending, save_guest_turn,
@@ -173,6 +174,7 @@ def send_guest_message(body: GuestMessage, request: Request):
     text = body.text.strip()
     if not text or len(text) > 4000:
         raise login_error(400, "invalid_guest_message", "Tin nhắn phải có nội dung và tối đa 4.000 ký tự.")
+    check_chat_input(text, body.language)
     # A transferred answer must also fit the account message's UTF-8 TEXT column.
     answer = generate_guest_answer(text, body.language)[:16000]
     message_id = save_guest_turn(request, text, answer)

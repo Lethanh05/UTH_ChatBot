@@ -7,6 +7,7 @@ from pydantic import BaseModel
 from server.database import db
 from server.routes.conversations import owned_conversation
 from server.security import authenticate
+from server.services.chat_privacy import check_chat_input
 from server.services.chatbot import generate_bot_response
 
 router = APIRouter(prefix="/api/conversations", tags=["Messages"])
@@ -24,6 +25,7 @@ def send_message(conversation_id: str, body: MessageBody, student: dict = Depend
         message = "Message cannot be empty." if body.language == "en" else "Tin nhắn không được để trống."
         raise HTTPException(400, {"success": False, "message": message})
     owned_conversation(conversation_id, student)
+    check_chat_input(text, body.language, identifiers=(student["mssv"], student["display_name"]))
     profile = db.one("SELECT id, mssv, display_name, faculty FROM students WHERE id = %s", (student["id"],))
     if profile is None:
         raise HTTPException(404, {"success": False, "message": "Không tìm thấy tài khoản."})
