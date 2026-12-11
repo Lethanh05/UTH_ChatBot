@@ -60,8 +60,8 @@ def verify_portal_credentials(verifier: PortalVerifier | None, username: str, pa
         return unavailable
     if not isinstance(result, VerificationResult):
         return unavailable
-    if result.status == VerificationStatus.INVALID_CREDENTIALS:
-        return VerificationResult(VerificationStatus.INVALID_CREDENTIALS)
+    if result.status in (VerificationStatus.INVALID_CREDENTIALS, VerificationStatus.IDENTITY_MISMATCH):
+        return VerificationResult(result.status)
     account = result.account
     if result.status != VerificationStatus.VERIFIED or not isinstance(account, VerifiedPortalAccount):
         return unavailable
