@@ -7,9 +7,12 @@ from pydantic import BaseModel
 from server.database import db
 from server.routes.conversations import owned_conversation
 from server.security import authenticate
+from server.services.ai_provider import AIUnavailable
 from server.services.chat_privacy import check_chat_input
-from server.services.chatbot import generate_bot_response, generate_schedule_response
-from server.services.schedule_intent import schedule_query
+from server.services.chatbot import ai_failure_message, generate_bot_response, generate_schedule_response, text_response
+from server.services.portal_access import active_portal_session
+from server.services.schedule_intent import ScheduleQuery, schedule_query
+from server.services.schedule_tools import may_need_schedule_tool, propose_schedule
 
 router = APIRouter(prefix="/api/conversations", tags=["Messages"])
 
@@ -17,6 +20,25 @@ router = APIRouter(prefix="/api/conversations", tags=["Messages"])
 class MessageBody(BaseModel):
     text: str = ""
     language: Literal["vi", "en"] = "vi"
+
+
+def model_schedule_reply(text, language, context, student, message_id):
+    english = language == "en"
+    if not student["portal_confirmed"] or not active_portal_session(student["id"]):
+        return text_response("Verify your UTH Portal account before checking your schedule." if english
+                             else "Bạn cần xác thực tài khoản Portal trước khi xem lịch học.")
+    try:
+        proposal = propose_schedule(text, context)
+    except AIUnavailable as error:
+        alternative = ("You can choose a day or week on the Class schedule page." if english
+                       else "Bạn vẫn có thể chọn ngày hoặc tuần trên trang Lịch học.")
+        return text_response(f"{ai_failure_message(error, language)} {alternative}")
+    if proposal is None:
+        proposal = ScheduleQuery("clarify")
+    else:
+        db.execute("UPDATE messages SET schedule_context = %s WHERE id = %s",
+                   (json.dumps(proposal.context()), message_id))
+    return generate_schedule_response(proposal, language, student_id=student["id"], portal_confirmed=True)
 
 
 @router.post("/{conversation_id}/messages", status_code=201)
@@ -36,7 +58,8 @@ def send_message(conversation_id: str, body: MessageBody, student: dict = Depend
         stored_context = previous["schedule_context"] if previous else None
         context = json.loads(stored_context) if isinstance(stored_context, str) else stored_context
         query = schedule_query(text, context=context)
-        next_context = query.context() if query else None
+        needs_tool = not query and may_need_schedule_tool(text, context)
+        next_context = query.context() if query else ((context or {}) if needs_tool else None)
         user_result = db.execute(
             "INSERT INTO messages (conversation_id, role, text, type, schedule_context) VALUES (%s, 'user', %s, 'TEXT', %s)",
             (conversation_id, text, json.dumps(next_context) if next_context is not None else None), connection=connection,
@@ -48,6 +71,8 @@ def send_message(conversation_id: str, body: MessageBody, student: dict = Depend
     if query:
         reply = generate_schedule_response(query, body.language, student_id=student["id"],
                                            portal_confirmed=bool(student["portal_confirmed"]))
+    elif needs_tool:
+        reply = model_schedule_reply(text, body.language, context, student, user_result.lastrowid)
     else:
         reply = generate_bot_response(text, body.language, mssv=student["mssv"],
                                       display_name=student["display_name"], faculty=student["faculty"])

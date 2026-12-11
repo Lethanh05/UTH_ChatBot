@@ -6,9 +6,11 @@ from datetime import datetime
 from fastapi import HTTPException
 
 from server.services.ai_provider import AIUnavailable, ask_model
+from server.services.knowledge import knowledge_answer
 from server.services.portal_access import get_schedule_for_student, portal_session_required
 from server.services.schedule_dates import VIETNAM_TIME
 from server.services.schedule_intent import schedule_query
+from server.services.schedule_tools import may_need_schedule_tool
 
 logger = logging.getLogger(__name__)
 
@@ -79,12 +81,19 @@ def generate_guest_answer(text, language):
     query = schedule_query(text)
     if query and query.kind == "exam":
         return unsupported_exam_schedule(language)
-    if query:
+    if query or may_need_schedule_tool(text):
         return ("Sign in and verify your Portal account to view your personal schedule." if language == "en"
                 else "Bạn cần đăng nhập và xác thực Portal để xem lịch học cá nhân.")
     if is_profile_query(text):
         return ("Sign in to view information for your account." if language == "en"
                 else "Bạn cần đăng nhập để xem thông tin tài khoản của mình.")
+    public = knowledge_answer(text, language)
+    if public is not None:
+        answer, citations = public
+        if citations:
+            links = "\n".join(f'- [{item["title"]} · {item["locator"]}](<{item["url"]}>)' for item in citations)
+            answer += f"\n\n{'Sources' if language == 'en' else 'Nguồn'}\n{links}"
+        return answer
     return general_study_reply(text, language)["text"]
 
 
@@ -141,4 +150,8 @@ def generate_bot_response(user_message, language="vi", *, mssv, display_name, fa
         if language == "en":
             return text_response(f"You are {name} (student ID: {mssv}), enrolled in {program}. I can only show information for the account you are signed in with.")
         return text_response(f"Bạn là {name} (MSSV: {mssv}), ngành {program}. Mình chỉ hiển thị thông tin đúng với tài khoản bạn đang đăng nhập.")
+    public = knowledge_answer(user_message, language)
+    if public is not None:
+        answer, citations = public
+        return {"text": answer, "type": "TEXT", "data": {"sources": citations} if citations else None}
     return general_study_reply(user_message, language)

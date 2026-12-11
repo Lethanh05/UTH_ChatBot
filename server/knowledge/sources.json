@@ -1,0 +1,81 @@
+[
+  {
+    "id": "uth-student-documents-guide",
+    "title": "Hướng dẫn đăng ký nhận các giấy tờ sinh viên",
+    "issuer": "Phòng Đào tạo UTH",
+    "url": "https://daotao.ut.edu.vn/huong-dan-dang-ky-nhan-cac-giay-to-sinh-vien/",
+    "collected_on": "2026-12-10",
+    "version": "Nội dung công khai đối chiếu ngày 10/12/2026",
+    "status": "guidance",
+    "applicability": "Hướng dẫn tra cứu mục đăng ký giấy tờ sinh viên. Đối chiếu thêm nếu đơn vị đào tạo có hướng dẫn riêng.",
+    "passages": [
+      {
+        "id": "student-documents-menu",
+        "topic": "student_certificate",
+        "facet": "request-channel",
+        "value": "portal-student-services",
+        "locator": "Mục hướng dẫn đăng ký",
+        "keywords": ["đăng ký", "ở đâu", "portal", "apply", "request"],
+        "vi": "Để gửi yêu cầu cấp giấy xác nhận sinh viên, mở Portal UTH và vào Dịch vụ sinh viên trong mục Hỗ trợ trực tuyến. Nếu đơn vị đào tạo của bạn có quy trình riêng, hãy đối chiếu hướng dẫn của đơn vị đó.",
+        "en": "To request a student status certificate, open UTH Portal and choose Student Services under Online Support. Check your unit's instructions if your program has a separate procedure."
+      }
+    ]
+  },
+  {
+    "id": "uth-clc-support-guide",
+    "title": "Hướng dẫn tiếp nhận thủ tục hành chính của Viện Đào tạo Chất lượng cao",
+    "issuer": "Viện Đào tạo Chất lượng cao UTH",
+    "url": "https://clc.ut.edu.vn/wp-content/uploads/2024/08/QR-tiep-nhan-thu-tuc-hanh-chinh.pdf#page=1",
+    "collected_on": "2026-12-10",
+    "version": "Bản PDF công khai đối chiếu ngày 10/12/2026",
+    "status": "guidance",
+    "scopes": {"program": ["clc"]},
+    "applicability": "Hướng dẫn công khai của Viện Đào tạo Chất lượng cao. Chỉ dùng với câu hỏi về quy trình của Viện.",
+    "passages": [
+      {
+        "id": "clc-administration-request",
+        "topic": "certificate_support",
+        "facet": "request-channel",
+        "value": "online-support-clc-topic",
+        "locator": "Trang 1, các bước tạo yêu cầu",
+        "keywords": ["giấy xác nhận", "thủ tục", "viện clc", "support"],
+        "vi": "Tài liệu của Viện Đào tạo Chất lượng cao hướng dẫn tạo yêu cầu trên hệ thống hỗ trợ trực tuyến của UTH và chọn chủ đề của Viện. Dùng hệ thống chính thức của UTH để tra cứu mục này và theo dõi phản hồi.",
+        "en": "The Institute of High-Quality Education guide directs students to create a ticket in UTH's online support system under the institute's topic. Use the official system to follow the response."
+      }
+    ]
+  },
+  {
+    "id": "uth-dspace-guide",
+    "title": "Hướng dẫn sử dụng Thư viện số DSpace UTH",
+    "issuer": "Trung tâm Thông tin – Thư viện UTH",
+    "url": "https://lic.ut.edu.vn/wp-content/uploads/2024/04/2024-Huong-dan-su-dung-Thu-vien-so-DSPACE.pdf#page=3",
+    "collected_on": "2026-12-10",
+    "version": "Tài liệu DSpace 2024, đối chiếu ngày 10/12/2026",
+    "status": "guidance",
+    "applicability": "Giới thiệu cách tra cứu và xem nội dung trong Thư viện số UTH. Quyền mở tệp phụ thuộc từng tài liệu.",
+    "passages": [
+      {
+        "id": "dspace-search",
+        "topic": "library",
+        "facet": "search",
+        "value": "keyword-or-catalog",
+        "locator": "Mục 2, Tìm kiếm tài liệu",
+        "page": 3,
+        "keywords": ["tìm", "tra cứu", "search", "từ khóa", "thư viện số"],
+        "vi": "Trong Thư viện số UTH, bạn có thể tìm bằng từ khóa hoặc duyệt theo nhan đề, tác giả, chủ đề hay năm xuất bản.",
+        "en": "In the UTH digital library, you can search by keyword or browse by title, author, subject, or publication year."
+      },
+      {
+        "id": "dspace-restricted-content",
+        "topic": "library",
+        "facet": "file-access",
+        "value": "sign-in-for-restricted-content",
+        "locator": "Mục xem nội dung tài liệu, trang 7",
+        "page": 7,
+        "keywords": ["mở", "đọc", "tệp", "file", "đăng nhập", "read"],
+        "vi": "Nếu tệp trong Thư viện số UTH bị giới hạn quyền xem, tài liệu hướng dẫn đăng nhập bằng tài khoản đã đăng ký trên hệ thống thư viện để truy cập nội dung được phép xem.",
+        "en": "For restricted files in the UTH digital library, the guide directs readers to sign in with their registered library account and view the material they are permitted to access."
+      }
+    ]
+  }
+]

@@ -766,9 +766,12 @@ export default function Chat({ session }) {
                         <div className="message-tools">
                           {message.type === 'TABLE' && <span className="message-source-pill"><CalendarDays size={13} />{t('sourcePortal')}</span>}
                           {sources.filter(Boolean).map((source, sourceIndex) => {
-                            const label = typeof source === 'string' ? source : source.title || source.name || t('sources');
+                            const label = typeof source === 'string' ? source
+                              : [source.title || source.name || t('sources'), source.locator].filter(Boolean).join(' · ');
                             const href = typeof source === 'object' ? source.url : '';
-                            if (href && /^https?:\/\//i.test(href)) return <a className="message-source-link" href={href} target="_blank" rel="noreferrer noopener" key={`${href}-${sourceIndex}`}>{label}</a>;
+                            const detail = typeof source === 'object'
+                              ? [source.issuer, source.documentNumber, source.applicability].filter(Boolean).join(' · ') : '';
+                            if (href && /^https?:\/\//i.test(href)) return <a className="message-source-link" href={href} target="_blank" rel="noreferrer noopener" title={detail || label} key={`${href}-${sourceIndex}`}>{label}</a>;
                             return <span className="message-source-pill" key={`${label}-${sourceIndex}`}>{label}</span>;
                           })}
                           <button className="message-tool-button" onClick={() => copyMessage(message.text)} aria-label={t('copy')} title={t('copy')}><Copy size={15} aria-hidden="true" /><span>{t('copy')}</span></button>
