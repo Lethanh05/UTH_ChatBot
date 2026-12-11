@@ -239,6 +239,7 @@ html, body, #root { min-width: 0; }
 .schedule-toolbar .button-secondary { white-space: nowrap; }
 .schedule-date-controls { min-width: 0; flex-wrap: nowrap; gap: 1px; }
 .schedule-date-controls input { width: 144px; min-width: 0; min-height: 44px; padding: 6px 8px; border: 1px solid var(--field-line); border-radius: 9px; color: var(--ink); background: #fff; font-size: 16px; }
+.schedule-scope-select { min-height: 44px; padding: 6px 8px; border: 1px solid var(--field-line); border-radius: 9px; color: var(--ink); background: #fff; font-size: 16px; }
 .schedule-current-date { margin: 16px 0 8px; color: var(--ink); font-size: 17px; font-weight: 700; }
 .schedule-view-source { justify-content: space-between; margin-top: 11px; color: var(--muted); font-size: 13px; }
 .data-state { display: grid; justify-items: start; gap: 10px; padding: 19px; border: 1px solid var(--line); border-radius: 12px; color: var(--muted); background: #fff; font-size: 15px; }

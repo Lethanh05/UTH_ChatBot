@@ -21,7 +21,7 @@ function lessonStatus(value) {
   return 'unknown';
 }
 
-export default function ScheduleTable({ data, selectedDateLabel }) {
+export default function ScheduleTable({ data, selectedDateLabel, showDayHeadings = !selectedDateLabel }) {
   const { locale, t } = useLocale();
   const rows = Array.isArray(data) ? data.filter((item) => item && typeof item === 'object') : [];
   if (!rows.length) {
@@ -34,7 +34,7 @@ export default function ScheduleTable({ data, selectedDateLabel }) {
   }
 
   const days = new Map();
-  let paused = 0;
+  const counts = { normal: 0, paused: 0, unknown: 0 };
   for (const row of rows) {
     const date = displayValue(row.date, row.ngay_hoc) || '';
     const parsed = dateParts(date);
@@ -44,16 +44,19 @@ export default function ScheduleTable({ data, selectedDateLabel }) {
       : date || t('scheduleUnknownDate');
     const status = displayValue(row.status, row.trang_thai);
     const state = lessonStatus(status);
-    if (state === 'paused') paused += 1;
+    counts[state] += 1;
     if (!days.has(key)) days.set(key, { label, lessons: [] });
     days.get(key).lessons.push({
       subject: displayValue(row.subject, row.ten_mon),
       room: displayValue(row.room, row.phong_hoc),
       time: displayValue(row.time, row.thoi_gian),
-      status,
+      status: state === 'unknown' ? t('scheduleStatusUnknown') : status,
       state,
     });
   }
+  const summary = [t('scheduleClassCount', counts.normal)];
+  if (counts.paused) summary.push(t('schedulePaused', counts.paused));
+  if (counts.unknown) summary.push(t('scheduleUnknownStatusCount', counts.unknown));
 
   return (
     <section className="schedule-card" aria-label={selectedDateLabel || t('scheduleTitle')}>
@@ -61,13 +64,13 @@ export default function ScheduleTable({ data, selectedDateLabel }) {
         <span className="schedule-heading-icon"><CalendarDays size={21} aria-hidden="true" /></span>
         <div>
           {selectedDateLabel ? <h2>{selectedDateLabel}</h2> : <h3>{t('scheduleTitle')}</h3>}
-          <p>{t('scheduleClassCount', rows.length - paused)}{paused > 0 && ' · ' + t('schedulePaused', paused)}</p>
+          <p>{summary.join(' · ')}</p>
         </div>
       </div>
       <div className="schedule-days">
         {[...days.entries()].map(([date, { label, lessons }]) => (
           <section className="schedule-day" key={date}>
-            {!selectedDateLabel && <h4>{label}</h4>}
+            {showDayHeadings && <h4>{label}</h4>}
             <div className="schedule-day-classes">
               {lessons.map((item, index) => (
                 <article className={'schedule-class schedule-class-' + item.state} key={index}>

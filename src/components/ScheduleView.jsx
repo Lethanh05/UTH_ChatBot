@@ -16,9 +16,14 @@ function addDays(date, days) {
 export default function ScheduleView({ request, verified, verifying, onVerify, onSessionError }) {
   const { locale, t } = useLocale();
   const [date, setDate] = useState(() => vietnamDate.format(new Date()));
+  const [scope, setScope] = useState('day');
   const [revision, setRevision] = useState(0);
   const [result, setResult] = useState(null);
-  const current = result?.date === date && result.revision === revision ? result : null;
+  const current = result?.date === date && result.scope === scope && result.revision === revision ? result : null;
+  const isWeek = scope === 'week';
+  const step = isWeek ? 7 : 1;
+  const previous = addDays(date, -step);
+  const next = addDays(date, step);
 
   useEffect(() => {
     if (!verified) return;
@@ -26,24 +31,29 @@ export default function ScheduleView({ request, verified, verifying, onVerify, o
     const load = async () => {
       try {
         const data = await request('/portal/schedule', {
-          method: 'POST', body: JSON.stringify({ date }), signal: controller.signal,
+          method: 'POST', body: JSON.stringify({ date, scope }), signal: controller.signal,
         });
         if (!Array.isArray(data.schedule)) throw new Error('Missing schedule');
         if (!controller.signal.aborted) {
-          setResult({ date, revision, rows: data.schedule, fetched: new Date() });
+          setResult({ date, scope, revision, rows: data.schedule, fetched: data.fetchedAt,
+            startDate: data.startDate, endDate: data.endDate });
         }
       } catch (error) {
         if (!controller.signal.aborted && !onSessionError(error, true)) {
-          setResult({ date, revision, failed: true });
+          const errorKey = error.status === 502 ? 'scheduleIncomplete'
+            : error.payload?.code === 'invalid_schedule_date' ? 'scheduleInvalidDate' : 'scheduleFailed';
+          setResult({ date, scope, revision, errorKey });
         }
       }
     };
     load();
     return () => controller.abort();
-  }, [date, onSessionError, request, revision, verified]);
+  }, [date, onSessionError, request, revision, scope, verified]);
 
-  const dateLabel = new Intl.DateTimeFormat(locale, { dateStyle: 'full', timeZone: 'UTC' })
-    .format(new Date(date + 'T12:00:00Z'));
+  const dateFormat = new Intl.DateTimeFormat(locale, { dateStyle: isWeek ? 'medium' : 'full', timeZone: 'UTC' });
+  const dateLabel = isWeek && current?.startDate && current.endDate
+    ? dateFormat.formatRange(new Date(current.startDate + 'T12:00:00Z'), new Date(current.endDate + 'T12:00:00Z'))
+    : dateFormat.format(new Date(date + 'T12:00:00Z'));
   const portalLink = <a className="button-secondary" href="https://portal.ut.edu.vn/" target="_blank" rel="noreferrer noopener">{t('openPortal')}</a>;
 
   return (
@@ -59,21 +69,26 @@ export default function ScheduleView({ request, verified, verifying, onVerify, o
       ) : (
         <>
           <div className="schedule-toolbar">
+            <select value={scope} className="schedule-scope-select" aria-label={t('scheduleScope')}
+              onChange={(event) => setScope(event.target.value)}>
+              <option value="day">{t('scheduleByDay')}</option>
+              <option value="week">{t('scheduleByWeek')}</option>
+            </select>
             <div className="schedule-date-controls">
-              <button className="icon-button" disabled={date <= firstDate} onClick={() => setDate((value) => addDays(value, -1))} aria-label={t('previousDay')} title={t('previousDay')}><ChevronLeft size={20} /></button>
-              <input type="date" required min={firstDate} max={lastDate} value={date} aria-label={t('scheduleDate')} onChange={(event) => {
+              <button className="icon-button" disabled={date <= firstDate} onClick={() => setDate(previous < firstDate ? firstDate : previous)} aria-label={t(isWeek ? 'previousWeek' : 'previousDay')} title={t(isWeek ? 'previousWeek' : 'previousDay')}><ChevronLeft size={20} /></button>
+              <input type="date" required min={firstDate} max={lastDate} value={date} aria-label={t(isWeek ? 'scheduleWeekDate' : 'scheduleDate')} onChange={(event) => {
                 if (event.target.value && event.target.validity.valid) setDate(event.target.value);
               }} />
-              <button className="icon-button" disabled={date >= lastDate} onClick={() => setDate((value) => addDays(value, 1))} aria-label={t('nextDay')} title={t('nextDay')}><ChevronRight size={20} /></button>
+              <button className="icon-button" disabled={date >= lastDate} onClick={() => setDate(next > lastDate ? lastDate : next)} aria-label={t(isWeek ? 'nextWeek' : 'nextDay')} title={t(isWeek ? 'nextWeek' : 'nextDay')}><ChevronRight size={20} /></button>
             </div>
-            <button className="button-secondary" onClick={() => setDate(vietnamDate.format(new Date()))}>{t('today')}</button>
+            <button className="button-secondary" onClick={() => setDate(vietnamDate.format(new Date()))}>{t(isWeek ? 'currentWeek' : 'today')}</button>
             <button className="icon-button" onClick={() => setRevision((value) => value + 1)} aria-label={t('refreshSchedule')} title={t('refreshSchedule')} disabled={!current}><RefreshCw size={18} /></button>
           </div>
           {!current?.rows?.length && <h2 className="schedule-current-date">{dateLabel}</h2>}
           {!current && <div className="data-state" role="status"><span className="button-spinner" aria-hidden="true" />{t('loadingSchedule')}</div>}
-          {current?.failed && (
+          {current?.errorKey && (
             <div className="data-state">
-              <p role="alert">{t('scheduleFailed')}</p>
+              <p role="alert">{t(current.errorKey)}</p>
               <div className="data-state-actions">
                 <button className="button-primary" onClick={() => setRevision((value) => value + 1)}>{t('retry')}</button>
                 {portalLink}
@@ -82,12 +97,12 @@ export default function ScheduleView({ request, verified, verifying, onVerify, o
           )}
           {current?.rows && (
             <>
-              <ScheduleTable data={current.rows} selectedDateLabel={dateLabel} />
+              <ScheduleTable data={current.rows} selectedDateLabel={dateLabel} showDayHeadings={isWeek} />
               <div className="schedule-view-source">
                 <span><CalendarDays size={16} aria-hidden="true" />{t('sourcePortal')}</span>
-                <span>{t('scheduleFetched', new Intl.DateTimeFormat(locale, {
+                {current.fetched && <span>{t('scheduleFetched', new Intl.DateTimeFormat(locale, {
                   dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Ho_Chi_Minh',
-                }).format(current.fetched))}</span>
+                }).format(new Date(current.fetched)))}</span>}
               </div>
             </>
           )}

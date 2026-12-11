@@ -1,13 +1,14 @@
-"""Existing keyword routing and single-turn Gemini responses."""
+"""Compose local schedule, public-knowledge, and general study replies."""
 
 import logging
-import re
-from datetime import datetime, timezone
+from datetime import datetime
 
 from fastapi import HTTPException
 
 from server.services.ai_provider import AIUnavailable, ask_model
 from server.services.portal_access import get_schedule_for_student, portal_session_required
+from server.services.schedule_dates import VIETNAM_TIME
+from server.services.schedule_intent import schedule_query
 
 logger = logging.getLogger(__name__)
 
@@ -31,34 +32,27 @@ def ai_failure_message(error, language):
     return messages.get(str(error), messages["unavailable"])[0 if language == "en" else 1]
 
 
-def is_schedule_query(message):
-    return any(hint in message.lower() for hint in (
-        "lich hoc", "lịch học", "thoi khoa bieu", "thời khóa biểu", "lich thi", "lịch thi",
-        "class schedule", "study schedule", "my schedule", "timetable", "schedule this week",
-        "what classes do i have",
-    ))
-
-
-def infer_schedule_scope(message):
-    lower = message.lower()
-    hints = ("hôm nay", "hom nay", "today", "ngày mai", "ngay mai", "tomorrow")
-    explicit_date = re.search(r"\b\d{1,2}[/-]\d{1,2}([/-]\d{2,4})?\b|\b\d{4}-\d{2}-\d{2}\b", lower)
-    return "day" if explicit_date or any(hint in lower for hint in hints) else "week"
-
-
 def normalize_schedule_rows(payload):
-    date = payload.get("date") or datetime.now(timezone.utc).date().isoformat()
-    rows = payload.get("schedule") if isinstance(payload.get("schedule"), list) else []
     return [{
-        "date": row.get("ngay_hoc") or row.get("ngayBatDauHoc") or date,
-        "subject": row.get("ten_mon") or row.get("tenMonHoc") or row.get("tenHocPhan") or "Chua ro mon hoc",
-        "room": row.get("phong_hoc") or row.get("tenPhong") or row.get("phongHoc") or "Chua co phong",
-        "time": row.get("thoi_gian") or " - ".join(str(value) for value in (row.get("tuGio"), row.get("denGio")) if value) or "--:--",
-    } for row in rows]
+        "date": row.get("ngay_hoc") or row.get("ngayBatDauHoc"),
+        "subject": row.get("ten_mon") or row.get("tenMonHoc") or row.get("tenHocPhan"),
+        "room": row.get("phong_hoc") or row.get("tenPhong") or row.get("phongHoc"),
+        "time": row.get("thoi_gian") or " - ".join(str(value) for value in (row.get("tuGio"), row.get("denGio")) if value) or None,
+        "status": row.get("trang_thai") or row.get("status"),
+    } for row in payload["schedule"]]
 
 
 def text_response(text):
     return {"text": text, "type": "TEXT", "data": None}
+
+
+def is_profile_query(message):
+    lower = message.lower().strip(" .?!")
+    return lower in {"thông tin cá nhân", "thong tin ca nhan", "profile"} or any(hint in lower for hint in (
+        "mình là ai", "minh la ai", "tôi là ai", "toi la ai", "thông tin cá nhân của mình", "thông tin cá nhân của tôi",
+        "hồ sơ của mình", "hồ sơ của tôi", "mình học ngành gì", "tôi học ngành gì", "mssv của mình", "mssv của tôi",
+        "who am i", "my profile", "my student profile", "my student information", "what is my major", "my student id",
+    ))
 
 
 def study_prompt(question, language):
@@ -82,58 +76,69 @@ def general_study_reply(question, language):
 
 
 def generate_guest_answer(text, language):
-    if is_schedule_query(text):
+    query = schedule_query(text)
+    if query and query.kind == "exam":
+        return unsupported_exam_schedule(language)
+    if query:
         return ("Sign in and verify your Portal account to view your personal schedule." if language == "en"
                 else "Bạn cần đăng nhập và xác thực Portal để xem lịch học cá nhân.")
+    if is_profile_query(text):
+        return ("Sign in to view information for your account." if language == "en"
+                else "Bạn cần đăng nhập để xem thông tin tài khoản của mình.")
     return general_study_reply(text, language)["text"]
 
 
-def generate_bot_response(user_message, student, language="vi", *, portal_confirmed=False):
-    language = "en" if language == "en" else "vi"
-    lower = user_message.lower()
-    name = student.get("display_name") or (f"Student {student['mssv']}" if language == "en" else f"Sinh viên {student['mssv']}")
-    faculty = student.get("faculty") or ("not listed" if language == "en" else "chưa cập nhật ngành")
-    own_profile_hints = ("mình là ai", "minh la ai", "tôi là ai", "toi la ai", "thông tin cá nhân",
-                         "thong tin ca nhan", "ngành gì", "nganh gi")
-    own_profile_hints_en = ("who am i", "my profile", "my student profile", "my student information", "what is my major")
-    if any(hint in lower for hint in (own_profile_hints_en if language == "en" else own_profile_hints)):
+def unsupported_exam_schedule(language):
+    return ("Exam schedules are not available in the app yet. Check UTH Portal for exam information."
+            if language == "en" else "Ứng dụng chưa hỗ trợ lịch thi. Bạn có thể xem thông tin lịch thi trên Portal UTH.")
+
+
+def generate_schedule_response(query, language, *, student_id, portal_confirmed):
+    english = language == "en"
+    if query.kind == "exam":
+        return text_response(unsupported_exam_schedule(language))
+    if query.kind == "clarify":
+        return text_response("Which week or exact date should I check? You can enter a full date, such as 25/12/2026."
+                             if english else "Bạn muốn xem tuần nào hoặc ngày nào? Bạn có thể nhập ngày đầy đủ, ví dụ 25/12/2026.")
+    if query.kind == "invalid":
+        return text_response("That date is not valid. Please enter a full date, such as 25/12/2026."
+                             if english else "Ngày đó không hợp lệ. Bạn nhập lại ngày đầy đủ, ví dụ 25/12/2026 nhé.")
+
+    period = query.period
+    start, end = period.start.strftime("%d/%m/%Y"), period.end.strftime("%d/%m/%Y")
+    dates = start if period.scope == "day" else f"{start} {'to' if english else 'đến'} {end}"
+    try:
+        if not portal_confirmed:
+            raise portal_session_required()
+        payload = get_schedule_for_student(student_id, date=period.start.isoformat(), scope=period.scope)
+        rows = normalize_schedule_rows(payload)
+        fetched = datetime.fromisoformat(payload["fetchedAt"]).astimezone(VIETNAM_TIME).strftime("%d/%m/%Y %H:%M")
+        if rows:
+            text = f"Your class schedule ({dates})." if english else f"Lịch học của bạn ({dates})."
+        else:
+            text = (f"UTH Portal shows no classes for {dates}." if english
+                    else f"Portal UTH không có buổi học nào trong khoảng đã tra ({dates}).")
+        text += f"\n\n{'Fetched from UTH Portal' if english else 'Lấy từ Portal UTH'} · {fetched} (UTC+7)"
+        return {"text": text, "type": "TABLE", "data": rows} if rows else text_response(text)
+    except HTTPException as error:
+        logger.warning("Portal schedule lookup failed (HTTP %s)", error.status_code)
+        if error.status_code == 403:
+            message = ("Verify your UTH Portal account before checking the schedule." if english
+                       else "Bạn cần xác thực tài khoản Portal trước khi xem lịch học.")
+        elif error.status_code == 502:
+            message = ("UTH Portal returned missing or invalid schedule data." if english
+                       else "Portal đã phản hồi nhưng dữ liệu lịch học đang thiếu hoặc sai định dạng.")
+        else:
+            message = ("The schedule is unavailable because UTH Portal or the network is having a problem." if english
+                       else "Không thể lấy lịch học lúc này do Portal hoặc kết nối đang gặp sự cố.")
+        return text_response(f"{message} ({dates})")
+
+
+def generate_bot_response(user_message, language="vi", *, mssv, display_name, faculty):
+    if is_profile_query(user_message):
+        name = display_name or (f"Student {mssv}" if language == "en" else f"Sinh viên {mssv}")
+        program = faculty or ("not listed" if language == "en" else "chưa cập nhật ngành")
         if language == "en":
-            return text_response(f"You are {name} (student ID: {student['mssv']}), enrolled in {faculty}. I can only show information for the account you are signed in with.")
-        return text_response(f"Bạn là {name} (MSSV: {student['mssv']}), ngành {faculty}. Mình chỉ hiển thị thông tin đúng với tài khoản bạn đang đăng nhập.")
-    if is_schedule_query(user_message):
-        try:
-            if not portal_confirmed:
-                raise portal_session_required()
-            # Preserve current routing; natural-language date handling is outside this change.
-            date = datetime.now(timezone.utc).date().isoformat()
-            scope = infer_schedule_scope(user_message)
-            payload = get_schedule_for_student(student["id"], date=date, scope=scope)
-            rows = normalize_schedule_rows(payload)
-            if not rows:
-                if language == "en":
-                    return text_response("UTH Portal shows no classes for this week." if scope == "week"
-                                         else "UTH Portal shows no classes for the requested day.")
-                return text_response("Hiện tại không tìm thấy lịch học nào trong tuần này theo dữ liệu Portal."
-                                     if scope == "week" else "Hiện tại không tìm thấy lịch học nào cho ngày bạn yêu cầu.")
-            text = (("Here is your schedule for this week." if scope == "week" else "Here is your schedule for the day.")
-                    if language == "en" else
-                    ("Đây là lịch học trong tuần của bạn." if scope == "week" else "Đây là lịch học theo ngày của bạn."))
-            return {"text": text,
-                    "type": "TABLE", "data": rows}
-        except HTTPException as error:
-            logger.warning("Portal schedule lookup failed (HTTP %s)", error.status_code)
-            if error.status_code == 403:
-                message = ("Verify your UTH Portal account from the account menu before checking your schedule."
-                           if language == "en" else "Bạn cần xác thực tài khoản Portal từ menu tài khoản trước khi xem lịch học.")
-            elif error.status_code == 502:
-                message = ("UTH Portal responded, but the schedule data is missing or invalid. Please try again later."
-                           if language == "en" else "Portal đã phản hồi nhưng dữ liệu lịch học đang thiếu hoặc không đúng định dạng. Bạn thử lại sau nhé.")
-            else:
-                message = ("The schedule is unavailable because UTH Portal or the network is having a problem. Please try again later."
-                           if language == "en" else "Không thể lấy lịch học lúc này do Portal hoặc kết nối đang gặp sự cố. Bạn thử lại sau nhé.")
-            return text_response(message)
-        except Exception as error:
-            logger.warning("Portal schedule lookup failed (%s)", type(error).__name__)
-            return text_response("The schedule is unavailable because UTH Portal or the network is having a problem. Please try again later."
-                                 if language == "en" else "Không thể lấy lịch học lúc này do Portal hoặc kết nối đang gặp sự cố. Bạn thử lại sau nhé.")
+            return text_response(f"You are {name} (student ID: {mssv}), enrolled in {program}. I can only show information for the account you are signed in with.")
+        return text_response(f"Bạn là {name} (MSSV: {mssv}), ngành {program}. Mình chỉ hiển thị thông tin đúng với tài khoản bạn đang đăng nhập.")
     return general_study_reply(user_message, language)

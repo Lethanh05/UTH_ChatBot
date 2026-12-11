@@ -89,6 +89,7 @@ class Database:
             ("app_sessions", "portal_confirmed", "TINYINT(1) NOT NULL DEFAULT 0"),
             ("conversations", "is_pinned", "TINYINT(1) NOT NULL DEFAULT 0"),
             ("conversations", "pinned_at", "TIMESTAMP NULL DEFAULT NULL"),
+            ("messages", "schedule_context", "JSON NULL"),
         ):
             if not self.one(f"SHOW COLUMNS FROM {table} LIKE %s", (column,)):
                 try:
@@ -168,6 +169,7 @@ TABLES = (
         text TEXT NOT NULL,
         type ENUM('TEXT', 'TABLE') DEFAULT 'TEXT',
         data JSON,
+        schedule_context JSON NULL,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
     )""",

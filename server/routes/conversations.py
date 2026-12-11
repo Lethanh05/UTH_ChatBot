@@ -10,8 +10,10 @@ from server.security import authenticate
 router = APIRouter(prefix="/api/conversations", tags=["Conversations"])
 
 
-def owned_conversation(conversation_id: str, student: dict):
-    row = db.one("SELECT * FROM conversations WHERE id = %s AND student_id = %s", (conversation_id, student["id"]))
+def owned_conversation(conversation_id: str, student: dict, *, connection=None):
+    lock = " FOR UPDATE" if connection is not None else ""
+    row = db.one("SELECT * FROM conversations WHERE id = %s AND student_id = %s" + lock,
+                 (conversation_id, student["id"]), connection=connection)
     if row is None:
         raise HTTPException(404, {"success": False, "message": "Không tìm thấy cuộc hội thoại."})
     return row

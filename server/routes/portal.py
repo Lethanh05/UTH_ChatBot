@@ -1,5 +1,7 @@
 """Authenticated Portal verification and schedule endpoints."""
 
+from typing import Literal
+
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, SecretStr
 
@@ -8,6 +10,7 @@ from server.security import authenticate, hash_app_password, same_app_password
 from server.services.app_sessions import confirm_portal_for_session
 from server.services.guest_chat import guest_transfer_pending
 from server.services.password_sync import complete_password_sync, prepare_password_sync
+from server.services.schedule_dates import parse_iso_date, period_for_date
 from server.services.portal_access import (
     PortalVerifier, VerificationStatus, get_portal_verifier, get_schedule_for_student,
     portal_session_required, save_portal_session, update_portal_profile, verify_portal_credentials,
@@ -89,15 +92,19 @@ def sync_app_password(body: PasswordSyncDecision, request: Request, response: Re
 
 class ScheduleBody(BaseModel):
     date: str = ""
+    scope: Literal["day", "week"] = "day"
 
 
 @router.post("/schedule")
 def schedule(body: ScheduleBody, student: dict = Depends(authenticate)):
     if not body.date:
         raise HTTPException(400, {"message": "Thiếu ngày cần xem"})
+    try:
+        period = period_for_date(parse_iso_date(body.date), body.scope)
+    except (ValueError, OverflowError):
+        raise verification_error(400, "invalid_schedule_date", "Ngày không hợp lệ. Dùng định dạng YYYY-MM-DD.") from None
     if not student["portal_confirmed"]:
         raise portal_session_required()
-    payload = get_schedule_for_student(student["id"], date=body.date, scope="day")
-    rows = payload.get("schedule")
-    return {"success": True, "date": payload.get("date") or body.date,
-            "schedule": rows if isinstance(rows, list) else []}
+    payload = get_schedule_for_student(student["id"], date=period.start.isoformat(), scope=period.scope)
+    return {"success": True, "date": payload.get("date") or body.date, **period.api_fields(),
+            "fetchedAt": payload["fetchedAt"], "schedule": payload["schedule"]}

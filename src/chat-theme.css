@@ -244,7 +244,7 @@
 }
 .chat-app-shell :is(.schedule-class-time svg, .schedule-empty svg) { color: var(--brand-dark); }
 
-.chat-app-shell :is(.data-state, .schedule-date-controls input, .dialog-input) {
+.chat-app-shell :is(.data-state, .schedule-date-controls input, .schedule-scope-select, .dialog-input) {
   border-color: var(--field-line);
   background: var(--chat-surface);
 }

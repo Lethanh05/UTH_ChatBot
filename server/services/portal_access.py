@@ -136,7 +136,11 @@ def get_schedule_for_student(student_id: int, date: str, scope: str):
     except (InvalidTag, ValueError, UnicodeError):
         raise portal_session_required() from None
     try:
-        return portal_client.get_schedule(token, date=date, scope=scope)
+        payload = portal_client.get_schedule(token, date=date, scope=scope)
+        rows = payload.get("schedule") if isinstance(payload, dict) else None
+        if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+            raise HTTPException(502, "Portal trả dữ liệu lịch học thiếu hoặc sai định dạng.")
+        return {**payload, "fetchedAt": datetime.now(timezone.utc).isoformat()}
     except HTTPException as error:
         if error.status_code != 401:
             raise

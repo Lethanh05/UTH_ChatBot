@@ -1,10 +1,12 @@
 """Read schedules using an already authorized Portal session."""
 
 import xml.etree.ElementTree as ET
-from datetime import datetime
+from datetime import datetime, time, timedelta
 
 import httpx
 from fastapi import HTTPException
+
+from server.services.schedule_dates import parse_iso_date, period_for_date
 
 
 def _xml_element_value(element):
@@ -56,14 +58,18 @@ def parse_portal_response(response):
     return _xml_element_value(root)
 
 
+def _is_schedule_entry(value):
+    fields = {"ngaybatdauhoc", "tenmonhoc", "tugio", "dengio", "tenphong"}
+    return isinstance(value, dict) and any(str(key).casefold() in fields for key in value)
+
+
 def _schedule_entries(value):
     if value is None or value == "":
         return []
     if isinstance(value, list):
         return value
     if isinstance(value, dict):
-        schedule_fields = {"ngaybatdauhoc", "tenmonhoc", "tugio", "dengio", "tenphong"}
-        if schedule_fields.intersection(str(key).casefold() for key in value):
+        if _is_schedule_entry(value):
             return [value]
         for key, child in value.items():
             if str(key).casefold() in {"item", "items", "lichhoc", "lichhocs", "schedule", "data"}:
@@ -71,10 +77,54 @@ def _schedule_entries(value):
     raise ValueError("Unexpected Portal schedule format")
 
 
+def _schedule_status(value):
+    if value is True:
+        return "Tạm ngưng"
+    if value is False:
+        return "Bình thường"
+    if isinstance(value, str):
+        normalized = value.strip().casefold()
+        if normalized == "true":
+            return "Tạm ngưng"
+        if normalized == "false":
+            return "Bình thường"
+    return "Chưa rõ trạng thái"
+
+
+def _source_date(value):
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    try:
+        return parse_iso_date(value)
+    except ValueError:
+        try:
+            return datetime.strptime(value.replace("-", "/").replace(".", "/"), "%d/%m/%Y").date()
+        except ValueError:
+            return None
+
+
+def _time_key(value):
+    try:
+        hours, minutes, *_ = value.split(":")
+        return time(int(hours), int(minutes))
+    except (AttributeError, ValueError):
+        return time.max
+
+
+def _text(value):
+    return (value.strip() or None) if isinstance(value, str) else None
+
+
 def get_schedule(token: str, date: str, scope: str = "day"):
     scope_value = (scope or "day").strip().lower()
     if scope_value not in ("day", "week"):
         scope_value = "day"
+    try:
+        target = parse_iso_date(date)
+        period = period_for_date(target, scope_value)
+    except (ValueError, OverflowError):
+        raise HTTPException(400, "Ngày không hợp lệ. Dùng định dạng YYYY-MM-DD.") from None
 
     url = "https://portal.ut.edu.vn/api/v1/lichhoc/lichTuan"
     headers = {
@@ -110,34 +160,34 @@ def get_schedule(token: str, date: str, scope: str = "day"):
         raise HTTPException(status_code=502, detail="Portal trả dữ liệu nhưng thiếu phần lịch học.")
     try:
         raw_data = _schedule_entries(raw_data)
-        target_date_str = datetime.strptime(date, "%Y-%m-%d").strftime("%d/%m/%Y")
     except ValueError:
         raise HTTPException(status_code=502, detail="Portal trả dữ liệu lịch học sai định dạng.") from None
 
     clean_schedule = []
+    week_start = target - timedelta(days=target.weekday())
+    has_week_rows = False
     for c in raw_data:
-        if not isinstance(c, dict):
+        if not _is_schedule_entry(c):
             raise HTTPException(status_code=502, detail="Portal trả một mục lịch học sai định dạng.")
-        class_date = c.get("ngayBatDauHoc")
-        if scope_value == "week" or class_date == target_date_str:
-            clean_schedule.append({
-                "ngay_hoc": class_date or target_date_str,
-                "ten_mon": c.get("tenMonHoc"),
-                "thoi_gian": f"{c.get('tuGio')} - {c.get('denGio')}",
-                "phong_hoc": c.get("tenPhong"),
-                "trang_thai": "Tạm ngưng" if c.get("isTamNgung") else "Bình thường"
-            })
+        row = {key.casefold(): value for key, value in c.items()}
+        class_date = _source_date(row.get("ngaybatdauhoc"))
+        if class_date is None and scope_value == "day":
+            raise HTTPException(502, "Portal chưa cung cấp đủ ngày của các buổi học để lọc lịch theo ngày.")
+        if class_date is not None:
+            has_week_rows |= 0 <= (class_date - week_start).days < 7
+            if not period.start <= class_date <= period.end:
+                continue
+        start_time, end_time = _text(row.get("tugio")), _text(row.get("dengio"))
+        clean_schedule.append((class_date or datetime.max.date(), _time_key(start_time), {
+            "ngay_hoc": class_date.strftime("%d/%m/%Y") if class_date else None,
+            "ten_mon": _text(row.get("tenmonhoc")),
+            "thoi_gian": " - ".join(filter(None, (start_time, end_time))) or None,
+            "phong_hoc": _text(row.get("tenphong")),
+            "trang_thai": _schedule_status(row.get("istamngung")),
+        }))
 
-    def to_sort_key(item):
-        date_value = item.get("ngay_hoc") or target_date_str
-        time_value = item.get("thoi_gian") or ""
-        start_time = time_value.split("-")[0].strip()
-        try:
-            parsed_date = datetime.strptime(date_value, "%d/%m/%Y")
-        except Exception:
-            parsed_date = datetime.strptime(target_date_str, "%d/%m/%Y")
-        return (parsed_date, start_time)
-
-    clean_schedule.sort(key=to_sort_key)
-
-    return {"date": target_date_str, "scope": scope_value, "schedule": clean_schedule}
+    if raw_data and not clean_schedule and not has_week_rows:
+        raise HTTPException(502, "Portal trả các buổi học ngoài tuần cần tra cứu.")
+    clean_schedule.sort(key=lambda item: item[:2])
+    return {"date": target.strftime("%d/%m/%Y"), "scope": scope_value,
+            "schedule": [row for _, _, row in clean_schedule]}
