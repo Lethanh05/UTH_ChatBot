@@ -15,6 +15,7 @@ from server.services.guest_chat import (
     clear_guest_messages, complete_guest_transfer, guest_messages, guest_transfer_pending, save_guest_turn,
 )
 from server.services.password_sync import password_sync_status, prepare_password_sync
+from server.services.study import StudyMode
 from server.services.portal_access import (
     PortalVerifier, VerificationStatus, active_portal_session, get_portal_verifier,
     save_portal_session, update_portal_profile, verify_portal_credentials,
@@ -166,6 +167,7 @@ def start_guest_session(request: Request, response: Response):
 class GuestMessage(BaseModel):
     text: str = ""
     language: Literal["vi", "en"] = "vi"
+    study_mode: StudyMode = "auto"
 
 
 @router.post("/guest/messages")
@@ -176,7 +178,7 @@ def send_guest_message(body: GuestMessage, request: Request):
         raise login_error(400, "invalid_guest_message", "Tin nhắn phải có nội dung và tối đa 4.000 ký tự.")
     check_chat_input(text, body.language)
     # A transferred answer must also fit the account message's UTF-8 TEXT column.
-    answer = generate_guest_answer(text, body.language)[:16000]
+    answer = generate_guest_answer(text, body.language, study_mode=body.study_mode)[:16000]
     message_id = save_guest_turn(request, text, answer)
     return {"success": True, "id": message_id, "text": answer}
 

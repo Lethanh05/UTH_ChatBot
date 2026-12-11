@@ -4,6 +4,7 @@ import { Languages, Send, Trash2 } from 'lucide-react';
 import Brand from '../components/Brand';
 import Dialog from '../components/Dialog';
 import MessageContent from '../components/MessageContent';
+import StudyModeSelect from '../components/StudyModeSelect';
 import { apiRequest, chatInputErrorKey, sessionHasExpired } from '../lib/api';
 import { useSessionActivity } from '../lib/useSessionActivity';
 import { useLocale } from '../lib/useLocale';
@@ -14,6 +15,7 @@ export default function Guest({ guestContext }) {
   const { locale, setLocale, t } = useLocale();
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState('');
+  const [studyMode, setStudyMode] = useState('auto');
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
@@ -49,7 +51,7 @@ export default function Guest({ guestContext }) {
     setError('');
     try {
       const answer = await guestRequest('/auth/guest/messages', {
-        method: 'POST', body: JSON.stringify({ text, language: locale }),
+        method: 'POST', body: JSON.stringify({ text, language: locale, study_mode: studyMode }),
       });
       setMessages((previous) => [...previous, { id: answer.id, text, answer: answer.text }]);
       setInput('');
@@ -127,6 +129,7 @@ export default function Guest({ guestContext }) {
         </div>
         <footer className="composer-area">
           {error && <p className="form-error" role="alert">{t(error)}</p>}
+          <StudyModeSelect value={studyMode} onChange={setStudyMode} disabled={pending || loading} />
           <form className="composer-shell" onSubmit={send}>
             <textarea value={input} onChange={(event) => setInput(event.target.value)} rows={1} maxLength={4000}
               placeholder={t('chatPlaceholder')} aria-label={t('chatPlaceholder')} aria-describedby="guest-chat-privacy-hint"

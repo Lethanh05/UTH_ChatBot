@@ -13,6 +13,7 @@ from server.services.chatbot import ai_failure_message, generate_bot_response, g
 from server.services.portal_access import active_portal_session
 from server.services.schedule_intent import ScheduleQuery, schedule_query
 from server.services.schedule_tools import may_need_schedule_tool, propose_schedule
+from server.services.study import StudyMode, is_study_follow_up, screened_study_context
 
 router = APIRouter(prefix="/api/conversations", tags=["Messages"])
 
@@ -20,6 +21,22 @@ router = APIRouter(prefix="/api/conversations", tags=["Messages"])
 class MessageBody(BaseModel):
     text: str = ""
     language: Literal["vi", "en"] = "vi"
+    study_mode: StudyMode = "auto"
+
+
+def previous_study_context(conversation_id, user_message_id, language, identifiers, *, connection):
+    turn = db.one(
+        """SELECT question.text AS question, answer.text AS answer,
+                  JSON_UNQUOTE(JSON_EXTRACT(answer.data, '$.study.mode')) AS mode
+           FROM messages question JOIN messages answer ON answer.conversation_id = question.conversation_id
+           WHERE question.id = %s AND question.conversation_id = %s AND question.role = 'user' AND answer.role = 'bot'
+             AND JSON_UNQUOTE(JSON_EXTRACT(answer.data, '$.study.userMessageId')) = %s
+           ORDER BY answer.id DESC LIMIT 1""",
+        (user_message_id, conversation_id, str(user_message_id)), connection=connection,
+    )
+    if turn:
+        return screened_study_context(**turn, language=language, identifiers=identifiers)
+    return None
 
 
 def model_schedule_reply(text, language, context, student, message_id):
@@ -48,6 +65,7 @@ def send_message(conversation_id: str, body: MessageBody, student: dict = Depend
         message = "Message cannot be empty." if body.language == "en" else "Tin nhắn không được để trống."
         raise HTTPException(400, {"success": False, "message": message})
     identifiers = (student["mssv"], student["display_name"])
+    study_context = None
     with db.transaction() as connection:
         owned_conversation(conversation_id, student, connection=connection)
         check_chat_input(text, body.language, identifiers=identifiers)
@@ -59,6 +77,9 @@ def send_message(conversation_id: str, body: MessageBody, student: dict = Depend
         context = json.loads(stored_context) if isinstance(stored_context, str) else stored_context
         query = schedule_query(text, context=context)
         needs_tool = not query and may_need_schedule_tool(text, context)
+        if previous and not query and not needs_tool and is_study_follow_up(text):
+            study_context = previous_study_context(conversation_id, previous["id"], body.language, identifiers,
+                                                   connection=connection)
         next_context = query.context() if query else ((context or {}) if needs_tool else None)
         user_result = db.execute(
             "INSERT INTO messages (conversation_id, role, text, type, schedule_context) VALUES (%s, 'user', %s, 'TEXT', %s)",
@@ -75,7 +96,9 @@ def send_message(conversation_id: str, body: MessageBody, student: dict = Depend
         reply = model_schedule_reply(text, body.language, context, student, user_result.lastrowid)
     else:
         reply = generate_bot_response(text, body.language, mssv=student["mssv"],
-                                      display_name=student["display_name"], faculty=student["faculty"])
+                                      display_name=student["display_name"], faculty=student["faculty"],
+                                      study_mode=body.study_mode, study_context=study_context,
+                                      user_message_id=user_result.lastrowid)
     bot_result = db.execute(
         "INSERT INTO messages (conversation_id, role, text, type, data) VALUES (%s, %s, %s, %s, %s)",
         (conversation_id, "bot", reply["text"], reply["type"], json.dumps(reply["data"], ensure_ascii=False) if reply["data"] is not None else None),

@@ -10,6 +10,7 @@ import Dialog from '../components/Dialog';
 import ScheduleTable from '../components/RichUI';
 import MessageContent from '../components/MessageContent';
 import ScheduleView from '../components/ScheduleView';
+import StudyModeSelect from '../components/StudyModeSelect';
 import { apiErrorMessage, apiRequest, chatInputErrorKey, sessionHasExpired } from '../lib/api';
 import { useSessionActivity } from '../lib/useSessionActivity';
 import { useLocale } from '../lib/useLocale';
@@ -86,6 +87,7 @@ function displayConversationTitle(title, t) {
 export default function Chat({ session }) {
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState('');
+  const [studyMode, setStudyMode] = useState('auto');
   const [isLoading, setIsLoading] = useState(false);
   const [isCreatingConversation, setIsCreatingConversation] = useState(false);
   const [isMessagesLoading, setIsMessagesLoading] = useState(false);
@@ -314,6 +316,7 @@ export default function Chat({ session }) {
     const clientId = retryOf || `pending-${crypto.randomUUID?.() ?? Date.now()}`;
     const sentAt = new Date().toISOString();
     const previousAttempt = retryOf && messages.find((message) => message.id === retryOf);
+    const submittedStudyMode = previousAttempt?.studyMode ?? studyMode;
     const knownIds = previousAttempt?.knownIds
       ?? messages.filter((message) => !message.pending && !message.deliveryFailed).map((message) => message.id);
     let postStarted = Boolean(previousAttempt?.postStarted);
@@ -356,7 +359,7 @@ export default function Chat({ session }) {
       postStarted = true;
       const data = await request(`/conversations/${conversationId}/messages`, {
         method: 'POST',
-        body: JSON.stringify({ text, language: locale }),
+        body: JSON.stringify({ text, language: locale, study_mode: submittedStudyMode }),
       });
       if (!data.userMessage || !data.botMessage) throw new Error('Incomplete send response');
       const responseTime = new Date().toISOString();
@@ -379,7 +382,7 @@ export default function Chat({ session }) {
       setMessages((previous) => {
         const failed = {
           id: clientId, role: 'user', text, type: 'TEXT', created_at: sentAt,
-          deliveryFailed: true, knownIds, postStarted,
+          deliveryFailed: true, knownIds, postStarted, studyMode: submittedStudyMode,
         };
         return previous.some((message) => message.id === clientId)
           ? previous.map((message) => message.id === clientId ? failed : message)
@@ -782,6 +785,7 @@ export default function Chat({ session }) {
                           <button className="message-tool-button retry-button" disabled={busy} onClick={() => handleSend(message.text, message.id)}>{t('retry')}</button>
                           <button className="message-tool-button" disabled={busy || Boolean(input.trim())} onClick={() => {
                             setInput(message.text);
+                            setStudyMode(message.studyMode ?? 'auto');
                             setMessages((previous) => previous.filter((item) => item.id !== message.id));
                             composerRef.current?.focus();
                           }}>{t('editMessage')}</button>
@@ -802,6 +806,7 @@ export default function Chat({ session }) {
             scrollToLatest(conversationScrollRef.current);
             setCanJump(false);
           }}><ArrowDown size={16} aria-hidden="true" />{t('scrollLatest')}</button>}
+          <StudyModeSelect value={studyMode} onChange={setStudyMode} disabled={busy} />
           <form className="composer-shell" onSubmit={(event) => { event.preventDefault(); handleSend(); }}>
             <textarea
               ref={composerRef}

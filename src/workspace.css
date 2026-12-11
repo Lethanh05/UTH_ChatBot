@@ -222,6 +222,8 @@ html, body, #root { min-width: 0; }
 .quick-prompt-arrow { position: static; flex: 0 0 auto; color: var(--muted); }
 .quick-prompt-card:nth-child(2) > span:first-child { color: var(--brand); background: var(--brand-soft); }
 .composer-area { position: relative; flex: 0 0 auto; padding: 6px clamp(14px,3.5vw,43px) max(12px,env(safe-area-inset-bottom)); background: var(--canvas); }
+.study-mode-control { width: min(100%, var(--reading-width)); margin: 0 auto 6px; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; color: var(--muted); font-size: 12px; }
+.study-mode-control select { min-height: 32px; max-width: 100%; padding: 2px 8px; border: 1px solid var(--field-line); border-radius: 8px; background: var(--canvas); color: var(--ink); font: inherit; }
 .composer-shell { min-height: 59px; padding: 7px 7px 7px 13px; border-color: var(--field-line); }
 .composer-shell textarea { min-height: 44px; max-height: min(142px, 26dvh); resize: none; color: var(--ink); font-size: 16px; }
 .composer-shell textarea::placeholder { color: var(--muted); }

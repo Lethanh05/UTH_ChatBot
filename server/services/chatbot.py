@@ -11,6 +11,7 @@ from server.services.portal_access import get_schedule_for_student, portal_sessi
 from server.services.schedule_dates import VIETNAM_TIME
 from server.services.schedule_intent import schedule_query
 from server.services.schedule_tools import may_need_schedule_tool
+from server.services.study import MODE_INSTRUCTIONS, is_study_follow_up, study_mode_for, summary_needs_text
 
 logger = logging.getLogger(__name__)
 
@@ -57,27 +58,46 @@ def is_profile_query(message):
     ))
 
 
-def study_prompt(question, language):
+def study_prompt(question, language, *, mode="explain", context=None):
     instruction = (
         "You are a study assistant for Ho Chi Minh City University of Transport (UTH). "
         "Answer general academic questions clearly and concisely. You have no access to private student records. "
         "For personal records, direct the student to the appropriate signed-in app feature or the university Portal. "
         "For UTH-specific requirements, say that you need a verified university source. Do not invent policies or official links. "
     )
+    instruction += MODE_INSTRUCTIONS[mode]
+    if context:
+        instruction += "\n" + context.prompt_block()
     if language == "en":
         return f"{instruction}\nReply in English.\nStudent question: {question}"
     return f'{instruction}\nTrả lời bằng tiếng Việt, xưng hô "mình" và "bạn".\nCâu hỏi: {question}'
 
 
-def general_study_reply(question, language):
+def study_reply(question, language, *, requested_mode="auto", context=None, user_message_id=None):
+    english = language == "en"
+    mode = study_mode_for(question, requested_mode, context)
+    if mode == "summary" and summary_needs_text(question):
+        return text_response("Paste the text you want me to summarize." if english
+                             else "Bạn dán văn bản cần tóm tắt vào tin nhắn nhé.")
+    if is_study_follow_up(question) and context is None:
+        return text_response("Please paste the exercise or step you want to continue with." if english
+                             else "Bạn gửi lại đề bài hoặc bước bạn muốn mình giải thích tiếp nhé.")
     try:
-        answer = generate_study_text(study_prompt(question, language))
+        answer = generate_study_text(study_prompt(question, language, mode=mode, context=context))
     except AIUnavailable as error:
         return text_response(ai_failure_message(error, language))
-    return text_response(answer[:16000])
+    if mode == "practice":
+        label = "AI-generated practice. This is not an official examination."
+        if not english:
+            label = "Bài luyện tập do AI tạo, không phải đề thi chính thức của UTH."
+        answer = f"{label}\n\n{answer}"
+    result = text_response(answer[:16000])
+    if user_message_id is not None:
+        result["data"] = {"study": {"mode": mode, "userMessageId": user_message_id}}
+    return result
 
 
-def generate_guest_answer(text, language):
+def generate_guest_answer(text, language, *, study_mode="auto"):
     query = schedule_query(text)
     if query and query.kind == "exam":
         return unsupported_exam_schedule(language)
@@ -94,7 +114,7 @@ def generate_guest_answer(text, language):
             links = "\n".join(f'- [{item["title"]} · {item["locator"]}](<{item["url"]}>)' for item in citations)
             answer += f"\n\n{'Sources' if language == 'en' else 'Nguồn'}\n{links}"
         return answer
-    return general_study_reply(text, language)["text"]
+    return study_reply(text, language, requested_mode=study_mode)["text"]
 
 
 def unsupported_exam_schedule(language):
@@ -143,7 +163,8 @@ def generate_schedule_response(query, language, *, student_id, portal_confirmed)
         return text_response(f"{message} ({dates})")
 
 
-def generate_bot_response(user_message, language="vi", *, mssv, display_name, faculty):
+def generate_bot_response(user_message, language="vi", *, mssv, display_name, faculty,
+                          study_mode="auto", study_context=None, user_message_id=None):
     if is_profile_query(user_message):
         name = display_name or (f"Student {mssv}" if language == "en" else f"Sinh viên {mssv}")
         program = faculty or ("not listed" if language == "en" else "chưa cập nhật ngành")
@@ -154,4 +175,5 @@ def generate_bot_response(user_message, language="vi", *, mssv, display_name, fa
     if public is not None:
         answer, citations = public
         return {"text": answer, "type": "TEXT", "data": {"sources": citations} if citations else None}
-    return general_study_reply(user_message, language)
+    return study_reply(user_message, language, requested_mode=study_mode, context=study_context,
+                       user_message_id=user_message_id)
