@@ -16,7 +16,7 @@ from fastapi import HTTPException
 
 from server.config import settings
 from server.database import db
-from server.services import portal_client
+from server.services import portal_cache, portal_client
 from server.services.schedule_dates import parse_iso_date, period_for_date
 
 
@@ -235,26 +235,27 @@ def _expire_portal_session(student_id, sealed):
     )
 
 
-def get_schedule_for_student(student_id: int, date: str, scope: str):
-    sealed = active_portal_session(student_id)
-    if not sealed:
-        raise portal_session_required()
-    try:
-        token = _session_cipher().decrypt(sealed[:12], sealed[12:], str(student_id).encode("ascii")).decode("utf-8")
-    except (InvalidTag, ValueError, UnicodeError):
-        raise portal_session_required() from None
-    try:
-        payload = portal_client.get_schedule(token, date=date, scope=scope)
+def get_schedule_for_student(student_id: int, date: str, scope: str, *, fallback=False, refresh=False):
+    period = period_for_date(parse_iso_date(date), scope)
+    resource = f"web:{scope}:{period.start}"
+    ttl = portal_cache.schedule_ttl(period)
+    day = period.start if scope == "day" else None
+    if fallback:
+        return portal_cache.lookup(student_id, resource, ttl, None, day=day)
+    unavailable = portal_session_required()
+    sealed, token = _read_account_session(student_id, {None, "web"}, unavailable)
+
+    def fetch():
+        payload = portal_client.get_schedule(token, date=period.start.isoformat(), scope=scope)
         rows = payload.get("schedule") if isinstance(payload, dict) else None
-        if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+        if not isinstance(rows, list) or any(not isinstance(row, dict) or not row for row in rows):
             raise HTTPException(502, "Portal trả dữ liệu lịch học thiếu hoặc sai định dạng.")
-        return {**payload, "fetchedAt": datetime.now(timezone.utc).isoformat()}
+        return {"schedule": rows, "date": payload.get("date"), "scope": scope}
+
+    try:
+        return portal_cache.lookup(student_id, resource, ttl, fetch, refresh=refresh, day=day)
     except HTTPException as error:
         if error.status_code != 401:
             raise
-        db.execute(
-            """UPDATE student_portal_access SET session_token = NULL, session_expires_at = NULL
-               WHERE student_id = %s AND session_token = %s""",
-            (student_id, sealed),
-        )
-        raise portal_session_required() from None
+        _expire_portal_session(student_id, sealed)
+        raise unavailable from None

@@ -99,18 +99,22 @@ def sync_app_password(body: PasswordSyncDecision, request: Request, response: Re
 class ScheduleBody(BaseModel):
     date: str = ""
     scope: Literal["day", "week"] = "day"
+    refresh: bool = False
 
 
 @router.post("/schedule")
-def schedule(body: ScheduleBody, student: dict = Depends(authenticate)):
+def schedule(body: ScheduleBody, response: Response, student: dict = Depends(authenticate)):
     if not body.date:
         raise HTTPException(400, {"message": "Thiếu ngày cần xem"})
     try:
         period = period_for_date(parse_iso_date(body.date), body.scope)
     except (ValueError, OverflowError):
         raise verification_error(400, "invalid_schedule_date", "Ngày không hợp lệ. Dùng định dạng YYYY-MM-DD.") from None
-    if not student["portal_confirmed"]:
+    fallback = student["login_method"] == "fallback"
+    if not student["portal_confirmed"] and not fallback:
         raise portal_session_required()
-    payload = get_schedule_for_student(student["id"], date=period.start.isoformat(), scope=period.scope)
+    payload = get_schedule_for_student(student["id"], date=period.start.isoformat(), scope=period.scope,
+                                       fallback=fallback, refresh=body.refresh)
+    response.headers["Cache-Control"] = "no-store"
     return {"success": True, "date": payload.get("date") or body.date, **period.api_fields(),
-            "fetchedAt": payload["fetchedAt"], "schedule": payload["schedule"]}
+            "cacheState": payload["cacheState"], "fetchedAt": payload["fetchedAt"], "schedule": payload["schedule"]}

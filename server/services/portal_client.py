@@ -140,6 +140,8 @@ def get_schedule(token: str, date: str, scope: str = "day"):
 
     if response.status_code == 401:
         raise HTTPException(401, "Phiên Portal đã hết hạn.")
+    if response.status_code == 403:
+        raise HTTPException(403, "Portal từ chối truy cập lịch học.")
     if response.status_code != 200:
         raise HTTPException(
             status_code=503,
@@ -151,6 +153,8 @@ def get_schedule(token: str, date: str, scope: str = "day"):
     except (ET.ParseError, ValueError, TypeError):
         raise HTTPException(status_code=502, detail="Portal trả dữ liệu lịch học không đọc được.")
 
+    if isinstance(payload, dict) and str(payload.get("status")) in ("401", "403"):
+        raise HTTPException(int(payload["status"]), "Portal từ chối truy cập lịch học.")
     portal_success = _find_portal_field(payload, "success")
     if portal_success is not None and str(portal_success).casefold() in {"false", "0", "no"}:
         raise HTTPException(status_code=502, detail="Portal báo không lấy được dữ liệu lịch học.")
