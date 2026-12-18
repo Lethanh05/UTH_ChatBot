@@ -114,6 +114,17 @@ TABLES = (
         portal_verified TINYINT(1) NOT NULL DEFAULT 0,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     )""",
+    """CREATE TABLE IF NOT EXISTS portal_cache (
+        student_id INT NOT NULL,
+        resource VARCHAR(64) NOT NULL,
+        payload MEDIUMBLOB NULL,
+        fetched_at DATETIME(6) NULL,
+        retry_after DATETIME(6) NULL,
+        delete_at DATETIME(6) NOT NULL,
+        PRIMARY KEY (student_id, resource),
+        INDEX cache_cleanup (delete_at),
+        FOREIGN KEY (student_id) REFERENCES students(id) ON DELETE CASCADE
+    )""",
     """CREATE TABLE IF NOT EXISTS student_portal_access (
         student_id INT PRIMARY KEY,
         verified_at DATETIME(6) NOT NULL,

@@ -217,6 +217,7 @@ def end_session(request, response):
 
 def purge_expired_sessions():
     now = utc_now()
+    db.execute("DELETE FROM portal_cache WHERE delete_at <= %s", (now,))
     db.execute("DELETE FROM app_sessions WHERE expires_at <= %s OR idle_expires_at <= %s", (now, now))
     db.execute("DELETE FROM guest_turns WHERE expires_at <= %s", (now,))
     db.execute("DELETE FROM app_password_sync WHERE expires_at <= %s", (now,))
