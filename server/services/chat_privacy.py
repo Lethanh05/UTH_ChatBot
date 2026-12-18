@@ -36,7 +36,8 @@ PERSONAL_VALUE = re.compile(
 
 PERSONAL_LOOKUP = re.compile(
     r"\b(?:lich hoc|lich thi|thoi khoa bieu|thong tin ca nhan|ho so|bang diem|diem so|hoc phi|gpa"
-    r"|len truong|mon nao|tiet nao|(?:class|exam) schedule|timetable|profile|student information|transcript|grades|tuition)\b"
+    r"|tien do hoc tap|tin chi tich luy|hoc phan da dang ky|len truong|mon nao|tiet nao|(?:class|exam) schedule"
+    r"|timetable|profile|student information|transcript|grades|tuition|academic progress|registered courses)\b"
 )
 OTHER_ACCOUNT = re.compile(
     r"\b(?:nguoi khac|sinh vien khac|tai khoan khac|ban (?:cua )?(?:toi|minh|em)|another (?:student|person|account)"
