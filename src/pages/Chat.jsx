@@ -14,6 +14,8 @@ import StudyModeSelect from '../components/StudyModeSelect';
 import { apiErrorMessage, apiRequest, chatInputErrorKey, sessionHasExpired } from '../lib/api';
 import { useSessionActivity } from '../lib/useSessionActivity';
 import { useLocale } from '../lib/useLocale';
+import { usePortalMaintenance } from '../lib/usePortalMaintenance';
+import PortalMaintenanceNotice from '../components/PortalMaintenanceNotice';
 import uthLogo from '../assets/logo/uth-mark.png';
 import '../chat-theme.css';
 
@@ -131,6 +133,7 @@ export default function Chat({ session }) {
   const showingSchedule = pathname === '/chat/lich-hoc';
   const isMobile = useSyncExternalStore(subscribeToMobile, isMobileLayout);
   const { locale, setLocale, t } = useLocale();
+  const maintenance = usePortalMaintenance();
   const isDarkTheme = theme === 'dark';
 
   useLayoutEffect(() => {
@@ -495,6 +498,7 @@ export default function Chat({ session }) {
         portal_invalid_credentials: 'portalInvalidCredentials',
         portal_identity_mismatch: 'portalIdentityMismatch',
         portal_unavailable: 'portalUnavailable',
+        portal_maintenance: 'maintenanceVerify',
       }[code] || 'verificationFailed';
       setPortalError(message);
     } finally {
@@ -550,6 +554,7 @@ export default function Chat({ session }) {
 
   const submitPortalPassword = (event) => {
     event.preventDefault();
+    if (maintenance) return;
     const form = event.currentTarget;
     const password = new FormData(form).get('portalPassword');
     form.reset();
@@ -710,11 +715,14 @@ export default function Chat({ session }) {
           </div>
         </header>
 
-        {loginMethod === 'fallback' && (
+        {maintenance && <PortalMaintenanceNotice hint="maintenanceChat" />}
+        {!maintenance && loginMethod === 'fallback' && (
           <p className="auth-notice login-fallback-notice" role="status">{t('fallbackNotice')}</p>
         )}
         {showingSchedule ? (
-          <ScheduleView request={request} verified={isPortalVerified} verifying={portalBusy} onVerify={startPortalVerification} onSessionError={handleSessionError} />
+          <ScheduleView request={request} verified={isPortalVerified} verifying={portalBusy}
+            maintenance={maintenance} fallback={loginMethod === 'fallback'}
+            onVerify={startPortalVerification} onSessionError={handleSessionError} />
         ) : <>
         <div className="conversation-scroll" ref={conversationScrollRef} aria-label={t('history')}
           onScroll={(event) => {
@@ -837,13 +845,16 @@ export default function Chat({ session }) {
       {portalDialog && <Dialog onClose={() => !portalBusy && setPortalDialog(false)} labelledBy="portal-heading">
         <div className="dialog-icon"><ShieldCheck size={19} /></div>
         <h2 id="portal-heading">{t('verifyPortal')}</h2>
+        {maintenance && <PortalMaintenanceNotice hint="maintenanceVerify" />}
         <form onSubmit={submitPortalPassword}>
           <label className="dialog-label" htmlFor="verify-portal-password">{t('portalPassword')}</label>
-          <input id="verify-portal-password" name="portalPassword" type="password" className="dialog-input" data-dialog-focus autoComplete="off" required maxLength={1024} disabled={portalBusy} />
-          {portalError && <p className="form-error" role="alert">{t(portalError)}</p>}
+          <input id="verify-portal-password" name="portalPassword" type="password" className="dialog-input" data-dialog-focus autoComplete="off" required maxLength={1024} disabled={portalBusy || maintenance} />
+          {portalError && !maintenance && portalError !== 'maintenanceVerify' && (
+            <p className="form-error" role="alert">{t(portalError)}</p>
+          )}
           <div className="dialog-actions">
             <button type="button" className="button-secondary" onClick={() => setPortalDialog(false)} disabled={portalBusy}>{t('cancel')}</button>
-            <button type="submit" className="button-primary" disabled={portalBusy}>{t(portalBusy ? 'verifyingPortal' : 'verifyPortal')}</button>
+            <button type="submit" className="button-primary" disabled={portalBusy || maintenance}>{t(portalBusy ? 'verifyingPortal' : 'verifyPortal')}</button>
           </div>
         </form>
       </Dialog>}

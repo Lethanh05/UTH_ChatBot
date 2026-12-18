@@ -4,6 +4,8 @@ import { ArrowRight, BookOpen, CalendarDays, CircleHelp, Eye, EyeOff, Languages,
 import Dialog from '../components/Dialog';
 import { apiRequest, sessionHasExpired } from '../lib/api';
 import { useLocale } from '../lib/useLocale';
+import { usePortalMaintenance } from '../lib/usePortalMaintenance';
+import PortalMaintenanceNotice from '../components/PortalMaintenanceNotice';
 import uthLogo from '../assets/logo/uth-login-mark.png';
 
 export default function Login() {
@@ -20,6 +22,12 @@ export default function Login() {
   const location = useLocation();
   const [guestContext, setGuestContext] = useState(location.state?.guestContext || '');
   const { locale, setLocale, t } = useLocale();
+  const maintenance = usePortalMaintenance();
+  useEffect(() => {
+    if (maintenance) return;
+    setError((current) => current === 'maintenanceFirst' ? '' : current);
+    setLegacyError((current) => current === 'maintenanceFirst' ? '' : current);
+  }, [maintenance]);
   const invalidCredentials = error === 'invalidCredentials';
 
   useEffect(() => {
@@ -68,6 +76,7 @@ export default function Login() {
         invalid_credentials: 'invalidCredentials',
         fallback_invalid_credentials: 'fallbackInvalidCredentials',
         portal_unavailable: 'loginPortalUnavailable',
+        portal_maintenance: 'maintenanceFirst',
         portal_identity_mismatch: 'portalIdentityMismatch',
         legacy_invalid_credentials: 'legacyInvalidCredentials',
         invalid_login_input: 'requiredFields',
@@ -139,6 +148,7 @@ export default function Login() {
             <div className="student-signin-form">
               <h1 id="login-heading">{t('loginHeading')}</h1>
               <p className="auth-card-description">{t('loginDescription')}</p>
+              {maintenance && <PortalMaintenanceNotice hint="maintenanceLogin" />}
 
               <form onSubmit={(event) => { event.preventDefault(); void submitLogin(); }} className="auth-form" aria-busy={isLoading}>
                 <div className="form-field">

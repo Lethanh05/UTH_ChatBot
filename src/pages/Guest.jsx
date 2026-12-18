@@ -8,11 +8,14 @@ import StudyModeSelect from '../components/StudyModeSelect';
 import { apiRequest, chatInputErrorKey, sessionHasExpired } from '../lib/api';
 import { useSessionActivity } from '../lib/useSessionActivity';
 import { useLocale } from '../lib/useLocale';
+import { usePortalMaintenance } from '../lib/usePortalMaintenance';
+import PortalMaintenanceNotice from '../components/PortalMaintenanceNotice';
 import '../chat-theme.css';
 
 export default function Guest({ guestContext }) {
   const navigate = useNavigate();
   const { locale, setLocale, t } = useLocale();
+  const maintenance = usePortalMaintenance();
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState('');
   const [studyMode, setStudyMode] = useState('auto');
@@ -115,6 +118,7 @@ export default function Guest({ guestContext }) {
             <button type="button" className="button-secondary" onClick={leave} disabled={pending}>{t('leaveGuest')}</button>
           </div>
         </header>
+        {maintenance && <PortalMaintenanceNotice hint="maintenanceGuest" />}
         <div className="conversation-scroll" ref={scroll}>
           <div className="message-list">
             <p className="auth-notice">{t('guestNotice')}</p>

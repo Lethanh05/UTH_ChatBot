@@ -132,6 +132,28 @@ html, body, #root { min-width: 0; }
 .remember-login input { width: 16px; height: 16px; accent-color: var(--brand); }
 .guest-login { width: 100%; margin-top: 10px; }
 .login-fallback-notice { margin: 9px 12px 0; }
+.portal-maintenance {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 8px;
+  margin-top: 12px;
+  border: 1px solid #eed7a3;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.portal-maintenance svg { margin-top: 1px; }
+.portal-maintenance [role="timer"] { font-variant-numeric: tabular-nums; font-weight: 700; }
+.chat-main > .portal-maintenance { margin: 8px 12px 0; }
+.chat-app-shell[data-theme="dark"] .portal-maintenance {
+  color: #f8dc9d;
+  background: #302a20;
+  border-color: #614f31;
+}
+@media (max-width: 480px) {
+  .portal-maintenance { grid-template-columns: auto 1fr; gap: 4px 8px; }
+  .portal-maintenance [role="timer"] { grid-column: 2; }
+}
 .guest-turn { display: grid; gap: 8px; margin-block: 18px; }
 .guest-turn > .message-bubble-user { justify-self: end; }
 

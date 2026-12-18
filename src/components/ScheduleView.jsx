@@ -13,20 +13,22 @@ function addDays(date, days) {
   return next.toISOString().slice(0, 10);
 }
 
-export default function ScheduleView({ request, verified, verifying, onVerify, onSessionError }) {
+export default function ScheduleView({ request, verified, verifying, maintenance, fallback, onVerify, onSessionError }) {
   const { locale, t } = useLocale();
   const [date, setDate] = useState(() => vietnamDate.format(new Date()));
   const [scope, setScope] = useState('day');
   const [revision, setRevision] = useState(0);
   const [result, setResult] = useState(null);
-  const current = result?.date === date && result.scope === scope && result.revision === revision ? result : null;
+  const current = result?.date === date && result.scope === scope && result.revision === revision
+    && result.maintenance === maintenance ? result : null;
+  const canRead = verified || (maintenance && fallback);
   const isWeek = scope === 'week';
   const step = isWeek ? 7 : 1;
   const previous = addDays(date, -step);
   const next = addDays(date, step);
 
   useEffect(() => {
-    if (!verified) return;
+    if (!canRead) return;
     const controller = new AbortController();
     const load = async () => {
       try {
@@ -35,20 +37,21 @@ export default function ScheduleView({ request, verified, verifying, onVerify, o
         });
         if (!Array.isArray(data.schedule)) throw new Error('Missing schedule');
         if (!controller.signal.aborted) {
-          setResult({ date, scope, revision, rows: data.schedule, fetched: data.fetchedAt,
+          setResult({ date, scope, revision, maintenance, rows: data.schedule, fetched: data.fetchedAt,
             startDate: data.startDate, endDate: data.endDate });
         }
       } catch (error) {
         if (!controller.signal.aborted && !onSessionError(error, true)) {
-          const errorKey = error.status === 502 ? 'scheduleIncomplete'
+          const errorKey = error.payload?.code === 'portal_maintenance' ? 'maintenanceSchedule'
+            : error.status === 502 ? 'scheduleIncomplete'
             : error.payload?.code === 'invalid_schedule_date' ? 'scheduleInvalidDate' : 'scheduleFailed';
-          setResult({ date, scope, revision, errorKey });
+          setResult({ date, scope, revision, maintenance, errorKey });
         }
       }
     };
     load();
     return () => controller.abort();
-  }, [date, onSessionError, request, revision, scope, verified]);
+  }, [canRead, date, maintenance, onSessionError, request, revision, scope]);
 
   const dateFormat = new Intl.DateTimeFormat(locale, { dateStyle: isWeek ? 'medium' : 'full', timeZone: 'UTC' });
   const dateLabel = isWeek && current?.startDate && current.endDate
@@ -59,12 +62,12 @@ export default function ScheduleView({ request, verified, verifying, onVerify, o
   return (
     <div className="schedule-view">
       <p className="schedule-intro">{t('scheduleIntro')}</p>
-      {!verified ? (
+      {!canRead ? (
         <div className="data-state">
           <ShieldCheck size={24} aria-hidden="true" />
           <h2>{t('portalNotVerified')}</h2>
           <p>{t('portalActionHint')}</p>
-          <button className="button-primary" onClick={onVerify} disabled={verifying}>{t(verifying ? 'verifyingPortal' : 'verifyPortal')}</button>
+          <button className="button-primary" onClick={onVerify} disabled={verifying || maintenance}>{t(verifying ? 'verifyingPortal' : 'verifyPortal')}</button>
         </div>
       ) : (
         <>
@@ -89,10 +92,10 @@ export default function ScheduleView({ request, verified, verifying, onVerify, o
           {current?.errorKey && (
             <div className="data-state">
               <p role="alert">{t(current.errorKey)}</p>
-              <div className="data-state-actions">
+              {!maintenance && <div className="data-state-actions">
                 <button className="button-primary" onClick={() => setRevision((value) => value + 1)}>{t('retry')}</button>
                 {portalLink}
-              </div>
+              </div>}
             </div>
           )}
           {current?.rows && (
