@@ -4,10 +4,12 @@ import logging
 from datetime import datetime
 
 from fastapi import HTTPException
+from server.services import portal_maintenance
 
+from server.services.academic_records import PORTAL_LINK, academic_record_reply
 from server.services.ai_provider import AIUnavailable, ask_model
 from server.services.knowledge import knowledge_answer
-from server.services.portal_access import get_schedule_for_student, portal_session_required
+from server.services.portal_access import get_academic_summary, get_schedule_for_student, portal_session_required
 from server.services.schedule_dates import VIETNAM_TIME
 from server.services.schedule_intent import schedule_query
 from server.services.schedule_tools import may_need_schedule_tool
@@ -98,7 +100,14 @@ def study_reply(question, language, *, requested_mode="auto", context=None, user
 
 
 def generate_guest_answer(text, language, *, study_mode="auto"):
+    academic_reply = academic_record_reply(text, language)
+    if academic_reply is not None:
+        if portal_maintenance.active():
+            return portal_maintenance.notice(language)
+        return academic_reply
     query = schedule_query(text)
+    if portal_maintenance.active() and (query or may_need_schedule_tool(text) or is_profile_query(text)):
+        return portal_maintenance.notice(language)
     if query and query.kind == "exam":
         return unsupported_exam_schedule(language)
     if query or may_need_schedule_tool(text):
@@ -118,11 +127,71 @@ def generate_guest_answer(text, language, *, study_mode="auto"):
 
 
 def unsupported_exam_schedule(language):
-    return ("Exam schedules are not available in the app yet. Check UTH Portal for exam information."
-            if language == "en" else "Ứng dụng chưa hỗ trợ lịch thi. Bạn có thể xem thông tin lịch thi trên Portal UTH.")
+    return (f"Exam schedules are not available in the app yet. Check {PORTAL_LINK} for exam information."
+            if language == "en" else f"Ứng dụng chưa hỗ trợ lịch thi. Bạn có thể xem thông tin lịch thi trên {PORTAL_LINK}.")
 
 
-def generate_schedule_response(query, language, *, student_id, portal_confirmed):
+def source_note(payload, english):
+    fetched = datetime.fromisoformat(payload["fetchedAt"]).astimezone(VIETNAM_TIME).strftime("%d/%m/%Y %H:%M")
+    label = "Fetched from UTH Portal" if english else "Lấy từ Portal UTH"
+    if payload.get("cacheState") in ("stale", "fallback"):
+        label = ("Saved data, possibly outdated. Last fetched" if english
+                 else "Dữ liệu đã lưu có thể đã thay đổi. Lần cập nhật cuối")
+    return f"\n\n{label} · {fetched} (UTC+7)"
+
+
+def summary_reply(student, topic, language, refresh):
+    english = language == "en"
+    fallback = student["login_method"] == "fallback"
+    if not student["portal_confirmed"] and not fallback:
+        return "Verify your Portal account." if english else "Bạn cần xác thực Portal."
+    try:
+        result = get_academic_summary(student["id"], student["mssv"], fallback=fallback,
+                                      refresh=refresh, progress_only=topic == "progress")
+    except HTTPException as error:
+        if portal_maintenance.active():
+            return portal_maintenance.notice(language)
+        if fallback:
+            return "No saved summary yet." if english else "Chưa có tổng quan học tập đã lưu."
+        code = error.detail.get("code") if isinstance(error.detail, dict) else None
+        if code == "portal_source_unavailable":
+            return ("Academic summary requires a verified UTH Android session." if english else
+                    "Để xem GPA và tiến độ, bạn cần xác thực Portal qua kết nối UTH Android.")
+        if code == "portal_identity_mismatch":
+            return ("Portal account mismatch. Verify again." if english else
+                    "Hồ sơ Portal chưa khớp với tài khoản đang đăng nhập. Bạn cần xác thực lại.")
+        if error.status_code == 502:
+            return ("UTH returned incomplete academic data." if english else
+                    "UTH trả về dữ liệu hồ sơ hoặc tổng quan học tập thiếu hay sai định dạng.")
+        if code == "portal_read_denied":
+            profile = error.detail.get("stage") == "profile"
+            stage = ("profile" if profile else "academic summary") if english else (
+                "hồ sơ sinh viên" if profile else "tổng quan học tập")
+            lines = [f"UTH denied access to your {stage}." if english else
+                     f"UTH từ chối yêu cầu đọc {stage} qua ứng dụng."]
+            if topic != "progress":
+                label = "View cumulative GPA" if english else "Xem điểm trung bình tích lũy (hệ 4 và hệ 10)"
+                lines.append(f"[{label}](https://portal.ut.edu.vn/transcript)")
+            if topic != "gpa":
+                label = "View study progress" if english else "Xem tiến độ học tập"
+                lines.append(f"[{label}](https://portal.ut.edu.vn/dashboard)")
+            return "\n\n".join(lines)
+        if error.status_code == 403:
+            return "Verify your Portal account." if english else "Bạn cần xác thực lại Portal."
+        return (f"Summary unavailable. Check {PORTAL_LINK}." if english
+                else f"Chưa lấy được tổng quan học tập. Bạn có thể kiểm tra trên {PORTAL_LINK}.")
+    lines = []
+    if topic != "progress":
+        lines.append(f"**GPA** · {result['gpa'] if result['gpa'] is not None else '—'}")
+    if topic != "gpa":
+        progress = result["studyProgress"]
+        values = [str(progress[k]) if progress[k] is not None else "—" for k in ("current", "total")]
+        label = "Academic progress" if english else "Tiến độ học tập"
+        lines.append(f"**{label}** · {' / '.join(values)}")
+    return "\n\n".join(lines) + source_note(result, english)
+
+
+def generate_schedule_response(query, language, *, student_id, portal_confirmed, fallback=False, refresh=False):
     english = language == "en"
     if query.kind == "exam":
         return text_response(unsupported_exam_schedule(language))
@@ -137,26 +206,33 @@ def generate_schedule_response(query, language, *, student_id, portal_confirmed)
     start, end = period.start.strftime("%d/%m/%Y"), period.end.strftime("%d/%m/%Y")
     dates = start if period.scope == "day" else f"{start} {'to' if english else 'đến'} {end}"
     try:
-        if not portal_confirmed:
+        if not portal_confirmed and not fallback:
             raise portal_session_required()
-        payload = get_schedule_for_student(student_id, date=period.start.isoformat(), scope=period.scope)
+        payload = get_schedule_for_student(student_id, date=period.start.isoformat(), scope=period.scope,
+                                           fallback=fallback, refresh=refresh)
         rows = normalize_schedule_rows(payload)
-        fetched = datetime.fromisoformat(payload["fetchedAt"]).astimezone(VIETNAM_TIME).strftime("%d/%m/%Y %H:%M")
         if rows:
             text = f"Your class schedule ({dates})." if english else f"Lịch học của bạn ({dates})."
         else:
             text = (f"UTH Portal shows no classes for {dates}." if english
                     else f"Portal UTH không có buổi học nào trong khoảng đã tra ({dates}).")
-        text += f"\n\n{'Fetched from UTH Portal' if english else 'Lấy từ Portal UTH'} · {fetched} (UTC+7)"
+        text += source_note(payload, english)
         return {"text": text, "type": "TABLE", "data": rows} if rows else text_response(text)
     except HTTPException as error:
         logger.warning("Portal schedule lookup failed (HTTP %s)", error.status_code)
-        if error.status_code == 403:
+        if portal_maintenance.active():
+            return text_response(portal_maintenance.notice(language))
+        if fallback and error.status_code == 403:
+            message = "No saved schedule for these dates." if english else "Chưa có lịch đã lưu cho khoảng này."
+        elif error.status_code == 403:
             message = ("Verify your UTH Portal account before checking the schedule." if english
                        else "Bạn cần xác thực tài khoản Portal trước khi xem lịch học.")
         elif error.status_code == 502:
             message = ("UTH Portal returned missing or invalid schedule data." if english
                        else "Portal đã phản hồi nhưng dữ liệu lịch học đang thiếu hoặc sai định dạng.")
+        elif error.status_code == 409:
+            message = ("The current Portal session cannot access the class schedule." if english
+                       else "Phiên Portal hiện tại không hỗ trợ tra cứu lịch học.")
         else:
             message = ("The schedule is unavailable because UTH Portal or the network is having a problem." if english
                        else "Không thể lấy lịch học lúc này do Portal hoặc kết nối đang gặp sự cố.")

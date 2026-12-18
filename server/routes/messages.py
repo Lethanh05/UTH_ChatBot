@@ -5,12 +5,17 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from server.database import db
+from server.services import portal_maintenance
 from server.routes.conversations import owned_conversation
 from server.security import authenticate
+from server.services.academic_records import academic_record_reply, summary_topic, wants_refresh
 from server.services.ai_provider import AIUnavailable
 from server.services.chat_privacy import check_chat_input
-from server.services.chatbot import ai_failure_message, generate_bot_response, generate_schedule_response, text_response
-from server.services.portal_access import active_portal_session
+from server.services.chatbot import (
+    ai_failure_message, generate_bot_response, generate_schedule_response, is_profile_query,
+    source_note, summary_reply, text_response,
+)
+from server.services.portal_access import active_portal_session, get_profile_for_student
 from server.services.schedule_intent import ScheduleQuery, schedule_query
 from server.services.schedule_tools import may_need_schedule_tool, propose_schedule
 from server.services.study import StudyMode, is_study_follow_up, screened_study_context
@@ -55,7 +60,8 @@ def model_schedule_reply(text, language, context, student, message_id):
     else:
         db.execute("UPDATE messages SET schedule_context = %s WHERE id = %s",
                    (json.dumps(proposal.context()), message_id))
-    return generate_schedule_response(proposal, language, student_id=student["id"], portal_confirmed=True)
+    return generate_schedule_response(proposal, language, student_id=student["id"], portal_confirmed=True,
+                                      refresh=wants_refresh(text))
 
 
 @router.post("/{conversation_id}/messages", status_code=201)
@@ -75,9 +81,10 @@ def send_message(conversation_id: str, body: MessageBody, student: dict = Depend
         )
         stored_context = previous["schedule_context"] if previous else None
         context = json.loads(stored_context) if isinstance(stored_context, str) else stored_context
-        query = schedule_query(text, context=context)
-        needs_tool = not query and may_need_schedule_tool(text, context)
-        if previous and not query and not needs_tool and is_study_follow_up(text):
+        academic_reply = academic_record_reply(text, body.language)
+        query = None if academic_reply else schedule_query(text, context=context)
+        needs_tool = not academic_reply and not query and may_need_schedule_tool(text, context)
+        if previous and not academic_reply and not query and not needs_tool and is_study_follow_up(text):
             study_context = previous_study_context(conversation_id, previous["id"], body.language, identifiers,
                                                    connection=connection)
         next_context = query.context() if query else ((context or {}) if needs_tool else None)
@@ -89,19 +96,43 @@ def send_message(conversation_id: str, body: MessageBody, student: dict = Depend
             title = text[:50] + ("..." if len(text) > 50 else "")
             db.execute("UPDATE conversations SET title = %s WHERE id = %s", (title, conversation_id), connection=connection)
 
-    if query:
+    topic = summary_topic(text)
+    refresh = wants_refresh(text)
+    profile = None
+    if topic:
+        reply = text_response(summary_reply(student, topic, body.language, refresh))
+    elif academic_reply:
+        reply = text_response(portal_maintenance.notice(body.language) if portal_maintenance.active() else academic_reply)
+    elif query:
         reply = generate_schedule_response(query, body.language, student_id=student["id"],
-                                           portal_confirmed=bool(student["portal_confirmed"]))
+                                           portal_confirmed=bool(student["portal_confirmed"]),
+                                           fallback=student["login_method"] == "fallback", refresh=refresh)
     elif needs_tool:
         reply = model_schedule_reply(text, body.language, context, student, user_result.lastrowid)
     else:
+        if is_profile_query(text) and (student["portal_confirmed"] or student["login_method"] == "fallback"):
+            try:
+                profile = get_profile_for_student(student["id"], student["mssv"],
+                                                  fallback=student["login_method"] == "fallback", refresh=refresh)
+            except HTTPException:
+                # Local account details remain available independently of the Portal profile.
+                pass
         reply = generate_bot_response(text, body.language, mssv=student["mssv"],
-                                      display_name=student["display_name"], faculty=student["faculty"],
+                                      display_name=(profile or {}).get("display_name", student["display_name"]),
+                                      faculty=(profile or {}).get("faculty", student["faculty"]),
                                       study_mode=body.study_mode, study_context=study_context,
                                       user_message_id=user_result.lastrowid)
+        if profile:
+            reply["text"] += source_note(profile, body.language == "en")
+    saved_text = reply["text"]
+    if profile:
+        saved_text = "Ask again to view your profile." if body.language == "en" else "Hỏi lại để xem hồ sơ của bạn."
+    elif topic:
+        saved_text = ("Ask again to view your current academic summary." if body.language == "en"
+                      else "Hỏi lại để xem tổng quan học tập hiện tại.")
     bot_result = db.execute(
         "INSERT INTO messages (conversation_id, role, text, type, data) VALUES (%s, %s, %s, %s, %s)",
-        (conversation_id, "bot", reply["text"], reply["type"], json.dumps(reply["data"], ensure_ascii=False) if reply["data"] is not None else None),
+        (conversation_id, "bot", saved_text, reply["type"], json.dumps(reply["data"], ensure_ascii=False) if reply["data"] is not None else None),
     )
     db.execute("UPDATE conversations SET updated_at = CURRENT_TIMESTAMP WHERE id = %s", (conversation_id,))
     return {"success": True,

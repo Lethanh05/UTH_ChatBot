@@ -16,7 +16,7 @@ from fastapi import HTTPException
 
 from server.config import settings
 from server.database import db
-from server.services import portal_cache, portal_client
+from server.services import portal_cache, portal_client, portal_dashboard
 from server.services.schedule_dates import parse_iso_date, period_for_date
 
 
@@ -254,6 +254,40 @@ def get_schedule_for_student(student_id: int, date: str, scope: str, *, fallback
 
     try:
         return portal_cache.lookup(student_id, resource, ttl, fetch, refresh=refresh, day=day)
+    except HTTPException as error:
+        if error.status_code != 401:
+            raise
+        _expire_portal_session(student_id, sealed)
+        raise unavailable from None
+
+
+def academic_session_required():
+    return HTTPException(403, {"success": False, "code": "portal_session_required",
+                               "message": "Vui lòng xác thực Portal trước khi xem tổng quan học tập."})
+
+
+def get_academic_summary(student_id: int, mssv: str, *, fallback=False, refresh=False, progress_only=False):
+    ttl = timedelta(days=7 if progress_only else 1)
+    return _android_record(student_id, mssv, "android:dashboard", ttl, portal_dashboard.get_summary,
+                           fallback=fallback, refresh=refresh)
+
+
+def get_profile_for_student(student_id, mssv, *, fallback=False, refresh=False):
+    return _android_record(student_id, mssv, "android:profile", timedelta(days=180), portal_dashboard.get_profile,
+                           fallback=fallback, refresh=refresh)
+
+
+def _android_record(student_id, mssv, resource, ttl, reader, *, fallback, refresh):
+    if fallback:
+        return portal_cache.lookup(student_id, resource, ttl, None)
+    unavailable = academic_session_required()
+    sealed, token = _read_account_session(student_id, {"android"}, unavailable)
+
+    def fetch():
+        return {**reader(token, mssv), "source": "uth_android"}
+
+    try:
+        return portal_cache.lookup(student_id, resource, ttl, fetch, refresh=refresh)
     except HTTPException as error:
         if error.status_code != 401:
             raise

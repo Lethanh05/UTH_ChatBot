@@ -12,7 +12,7 @@ from server.services.guest_chat import guest_transfer_pending
 from server.services.password_sync import complete_password_sync, prepare_password_sync
 from server.services.schedule_dates import parse_iso_date, period_for_date
 from server.services.portal_access import (
-    PortalVerifier, VerificationStatus,
+    PortalVerifier, VerificationStatus, academic_session_required, get_academic_summary,
     get_portal_verifier, get_schedule_for_student,
     portal_session_required, save_portal_session, update_portal_profile, verify_portal_credentials,
 )
@@ -100,6 +100,16 @@ class ScheduleBody(BaseModel):
     date: str = ""
     scope: Literal["day", "week"] = "day"
     refresh: bool = False
+
+
+@router.get("/academic-summary")
+def academic_summary(response: Response, refresh: bool = False, student: dict = Depends(authenticate)):
+    fallback = student["login_method"] == "fallback"
+    if not student["portal_confirmed"] and not fallback:
+        raise academic_session_required()
+    summary = get_academic_summary(student["id"], student["mssv"], fallback=fallback, refresh=refresh)
+    response.headers["Cache-Control"] = "no-store"
+    return {"success": True, **summary}
 
 
 @router.post("/schedule")
