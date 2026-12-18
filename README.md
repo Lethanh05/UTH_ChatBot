@@ -4,11 +4,11 @@
 
 **An AI assistant for UTH students — conversations, personal information, and class schedules in one place.**
 
-UTH Chatbot is a web application for students at the University of Transport Ho Chi Minh City (UTH). It combines Vietnamese-language conversations through Google Gemini with personal data retrieved from UTH Portal. Students can verify their Portal account, view class schedules, and manage conversation history through one interface.
+UTH Chatbot is a web application for students at the University of Transport Ho Chi Minh City (UTH). Students can verify their Portal account, view class schedules, ask study questions and find cited guidance from public UTH material.
 
 The project is designed for local client–server use, with **React, Python/FastAPI, and MySQL** as its architecture. Gemini and Portal features require Internet access.
 
-> **Status:** The Python/FastAPI backend provides the current login, conversation, Gemini, and Portal workflows. Multi-turn AI, document retrieval, and additional student tools remain in the roadmap.
+> **Status:** The default setup supports guest chat. Signing in as a student requires an authorized Portal verification provider or existing fallback eligibility.
 
 ## Contents
 
@@ -25,16 +25,16 @@ The project is designed for local client–server use, with **React, Python/Fast
 
 | Area | Current application capabilities |
 | --- | --- |
-| Chatbot account | Sign in with a student ID and password. Create a local account automatically when the ID is not registered. Protect application APIs with JWT. |
-| Portal verification | Verify Portal credentials separately and update the name, student ID, faculty/program, and verification status when available. |
-| AI conversations | Ask questions in Vietnamese. Gemini receives the current question and basic student context to personalize its response. |
-| Class schedules | Retrieve day/week schedule data from Portal and display the date, subject, room, and time in a table. See the date-handling limitation below. |
+| Chatbot account | Check Portal first and create a student account after verified sign-in. Eligible accounts may use their app password during a Portal outage. |
+| Portal verification | With an authorized provider, verify fresh credentials for the signed-in account and update the available name and faculty. |
+| AI conversations | Ask study questions in Vietnamese or English. The optional model receives screened questions and minimal calendar context. The app handles private Portal data locally. |
+| Class schedules | With an active Portal session, view classes by day or week, including their room, time and status. |
 | Conversation history | Create, reopen, rename, pin, unpin, and delete conversations. Use the first user message as the initial title. |
 | Storage and access | Store accounts, conversations, and messages in MySQL. Check conversation ownership against the signed-in account. |
 
 ## Architecture and technology
 
-The backend groups application APIs, AI logic, and Portal integration into one FastAPI service, organized into modules by responsibility.
+The application backend owns the API and AI logic. Portal connectivity is isolated behind a separate FastAPI adapter that only the backend should call using a shared secret.
 
 ~~~mermaid
 flowchart TD
@@ -46,7 +46,8 @@ flowchart TD
     Backend --> PortalService[Portal integration]
     Auth --> DB[(MySQL)]
     Chat --> DB
-    AI --> Gemini[Google Gemini API]
+    Chat --> Sources[Reviewed public UTH passages]
+    AI --> Model[Local Ollama or optional Gemini]
     PortalService --> Portal[UTH Portal]
 ~~~
 
@@ -55,10 +56,10 @@ flowchart TD
 | Frontend | React, Vite, React Router | Web interface, development tooling, and routing |
 | Styling | Tailwind CSS, Lucide React | Layout, styling, and icons |
 | Backend architecture | Python, FastAPI, Uvicorn | Application API and Portal integration |
-| Validation and Portal access | Pydantic, curl_cffi | Request validation and Portal HTTP requests |
+| Validation and Portal access | Pydantic, HTTPX | Request validation and Portal HTTP requests |
 | Database | MySQL | The students, conversations, and messages tables |
-| AI | Google Gemini API | Natural-language responses |
-| Authentication | JWT | Authenticated access to application APIs |
+| AI | Ollama or Gemini | Optional study answers and schedule proposals |
+| Authentication | Server-side sessions, HttpOnly cookies | Authenticated access, expiry, and server-side sign-out |
 
 Node.js and npm are required for the React/Vite frontend toolchain.
 
@@ -73,7 +74,7 @@ UTH_ChatBot/
 │   ├── __main__.py       # Backend launcher
 │   ├── config.py         # Load server/.env
 │   ├── database.py       # MySQL pool, tables, and existing schema updates
-│   ├── security.py       # JWT and password encryption
+│   ├── security.py       # Session access control, password hashing, and legacy compatibility
 │   ├── routes/           # Authentication, conversations, messages, Portal
 │   ├── services/         # Gemini and Portal logic
 │   ├── .env.example      # Configuration template
@@ -95,8 +96,8 @@ Local configuration, proxy lists, virtual environments, and generated files are 
 - Node.js and npm compatible with package.json.
 - Python 3.12 or newer with venv and pip available.
 - Local MySQL for application data.
-- A Gemini API key for AI responses.
-- A valid UTH Portal account for personal profile and schedule retrieval.
+- A configured model provider for AI responses. Direct schedule controls and reviewed public guidance work with AI off.
+- An authorized verification provider and a valid Portal account for personal schedule retrieval.
 
 The following commands apply to the complete local project checkout containing the files listed above.
 
@@ -127,27 +128,49 @@ python -m venv .venv
 if (-not (Test-Path server/.env)) { Copy-Item server/.env.example server/.env }
 ~~~
 
-Edit server/.env with your local MySQL connection and API credentials before starting. Keep your existing PORTAL_ENCRYPTION_KEY and JWT_SECRET when reusing an existing database and login sessions. MySQL must be running; startup creates missing tables and applies the existing schema updates automatically.
+> The optional Portal adapters are separate local components and are not included in this repository. Skip the adapter setup for guest chat.
+
+Edit server/.env with your MySQL connection and model settings if needed. To verify Portal credentials, choose and run one adapter: `Python_UTH` (port 8000) or `Python_UTH_Android` (port 8001). Set the same random PORTAL_ADAPTER_KEY in the selected adapter's `.env` and `server/.env`, and point `PORTAL_ADAPTER_URL` to that adapter. Expose adapters only on loopback or a private network, and use HTTPS when services communicate over a network. Leave the key empty when no authorized Portal connection is configured. Keep PORTAL_ENCRYPTION_KEY to read legacy credentials and saved Portal sessions. MySQL must be running. Startup creates missing tables and applies schema updates. Serve the frontend and its /api proxy on the same origin for browser sessions.
+
+For a local setup, start the adapter in a separate terminal. Only configure it when you are authorized to use the Portal connection:
+
+~~~powershell
+Set-Location Python_UTH
+python -m pip install -r requirements.txt
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+~~~
+
+Set PORTAL_ADAPTER_KEY in Python_UTH/.env to the same value as server/.env, then run:
+
+~~~powershell
+python -m uvicorn api_service:app --host 127.0.0.1 --port 8000
+~~~
 
 ~~~powershell
 .\.venv\Scripts\python.exe -m server
 ~~~
 
-On Windows, server/Start.bat runs the same backend. The default API address is [http://localhost:3001/api](http://localhost:3001/api). Interactive API documentation: [http://localhost:3001/docs](http://localhost:3001/docs). The Portal integration runs inside this backend.
+On Windows, server/Start.bat runs the application backend. The default API address is [http://localhost:3001/api](http://localhost:3001/api). Interactive API documentation: [http://localhost:3001/docs](http://localhost:3001/docs). The backend calls the separately running, access-controlled Portal adapter.
 
 | Method | Endpoint | Purpose |
 | --- | --- | --- |
 | GET | /api/health | Check server status |
-| POST | /api/auth/login | Sign in or create a local chatbot account |
+| POST | /api/auth/login | Verify Portal credentials or check fallback eligibility during an outage |
+| GET | /api/auth/session | Read the active app session without extending inactivity |
+| POST | /api/auth/activity | Record user activity |
+| POST | /api/auth/refresh | Rotate a remembered session without extending its deadline |
+| POST | /api/auth/logout | Revoke the current app session |
+| POST | /api/auth/guest | Start a temporary guest session |
 | GET / POST | /api/conversations | List or create conversations |
 | GET / DELETE | /api/conversations/{id} | Read or delete an owned conversation |
 | PATCH | /api/conversations/{id}/title | Rename a conversation |
 | PATCH | /api/conversations/{id}/pin | Pin or unpin a conversation |
 | POST | /api/conversations/{id}/messages | Send a message and save the bot response |
-| POST | /api/portal/authenticate | Verify the signed-in student's Portal account |
-| POST | /api/portal/schedule | Retrieve a class schedule using a JSON date value (YYYY-MM-DD) |
+| POST | /api/portal/authenticate | Verify fresh Portal credentials when a provider is available |
+| POST | /api/portal/schedule | Retrieve classes with a JSON date (YYYY-MM-DD) and an optional day or week scope |
+| GET | /api/portal/academic-summary | Read GPA and study progress from a verified UTH Android session |
 
-Protected routes use the Authorization header with a Bearer token returned by login. The Portal schedule endpoint returns a day; chat requests retain their existing day/week routing.
+Protected routes use the uth_session cookie. Mutating API requests require the X-UTH-Request header with value 1. Regular sessions expire after 8 hours or 30 minutes of inactivity. Remembered sessions have a fixed 30-day limit. Fallback sessions end no later than 7 days after the last Portal verification. The schedule API and chat use Vietnam time and Monday-to-Sunday weeks.
 
 ## Configuration
 
@@ -161,42 +184,46 @@ The backend loads these settings from server/.env. Existing process environment 
 | DB_USER | MySQL application username |
 | DB_PASSWORD | MySQL password |
 | DB_NAME | Application database name |
-| JWT_SECRET | JWT signing secret |
 | GEMINI_API_KEY | Gemini API credential |
-| PORTAL_ENCRYPTION_KEY | Key for reversible encryption of Portal credentials; the existing format expects 32 UTF-8 bytes |
+| AI_PROVIDER | `off` by default. `ollama` uses a local model. `gemini` is optional for eligible deployments. |
+| OLLAMA_MODEL | Name of a model already served by the local Ollama instance |
+| GEMINI_FREE_TIER_CONFIRMED | Applies to eligible deployments with a confirmed free-tier project |
+| AI_REQUESTS_PER_MINUTE, AI_REQUESTS_PER_DAY | Per-process limits for outgoing model requests |
+| AI_MAX_INPUT_CHARS, AI_MAX_OUTPUT_TOKENS, AI_RETRIES | Request size, response size and retry bounds |
+| PORTAL_ADAPTER_URL, PORTAL_ADAPTER_KEY | Internal Portal adapter URL and shared secret. Use HTTPS off-machine; keep the key empty to disable Portal verification. |
+| PORTAL_ADAPTER_SOURCE | Set to `android` for an authorized adapter that issues UTH Android sessions, or `web` for a Portal web adapter. Verify the account again after setting or changing the source. |
+| PORTAL_ENCRYPTION_KEY | Key material for encrypting Portal sessions and reading legacy app credentials during migration. Exactly 32 UTF-8 bytes. |
 
 Keep real credentials in local configuration and out of version control. Student passwords and authentication tokens must not appear in AI prompts or public documentation.
-
-Optional Portal proxies can be placed in server/proxies.txt, one proxy per line. Without that file, Portal requests use the machine's direct connection. This local file is excluded from Git.
 
 ## Usage
 
 Once all application services are configured and running:
 
-1. Sign in with a student ID and password. Local sign-in alone does not verify a Portal account.
-2. Open the user menu and verify the Portal account before requesting a personal schedule.
+1. Sign in with a student ID and Portal password, or choose guest mode for general study questions.
+2. When an authorized provider is available, open the user menu and verify the Portal account before requesting a personal schedule.
 3. Create a conversation and ask a question, such as “Mình là ai?” or “Xem lịch học tuần này.”
 4. Read schedule tables and reopen conversations from the history sidebar.
 5. Rename, pin, or delete conversations as needed.
 
 ## Current limitations
 
-- **Conversation context:** Messages are stored, but previous turns are not yet supplied to Gemini.
-- **Dates:** Chat routing recognizes some day/week expressions but still queries the current date. “Tomorrow” and specific dates are not fully supported in chat. The Portal schedule API accepts an explicit date.
-- **Knowledge sources:** There is no curated UTH document index or citation pipeline yet. AI responses about regulations and notices require verification.
-- **Student data:** Grades, tuition, and a dedicated exam-schedule integration are not implemented. The “exam schedule” keyword currently follows the class-schedule route.
+- **Conversation context:** Schedule proposals can use the previous date range from the same conversation. Full transcripts stay in the app.
+- **Dates:** Schedule chat recognizes common day and week expressions, explicit dates and short follow-ups in the same conversation. It asks for clarification when a date is ambiguous.
+- **Knowledge sources:** The starter catalog covers selected public UTH guides. The app reports missing evidence for topics or programs outside the catalog.
+- **Student data:** Grades, tuition and exam schedules require separate data sources. Exam-schedule requests are directed to UTH Portal.
 - **Connectivity:** Gemini and Portal require Internet access. Portal availability and response changes can affect retrieval.
-- **Credentials:** The current design stores reversibly encrypted credentials for Portal access. Account separation and credential lifecycle improvements are part of backend development.
+- **Credentials:** New app passwords use scrypt. A successful legacy login upgrades the account in place. Portal sessions live separately and do not use saved app passwords.
 - **Local scope:** Frontend API addresses and application CORS settings target localhost. Other-device access requires configuration changes.
 
 ## Roadmap
 
 - [x] Provide the Python/FastAPI API for authentication, conversations, messages, and Gemini access.
 - [x] Document configuration, an example environment file, database setup, and pinned Python dependencies.
-- [ ] Correct date interpretation and use Asia/Ho_Chi_Minh for student-facing scheduling.
+- [x] Correct date interpretation and use Asia/Ho_Chi_Minh for student-facing scheduling.
 - [ ] Add multi-turn context and bounded conversation summaries.
-- [ ] Introduce AI tool calling with server-side authorization for personal-data retrieval.
-- [ ] Add retrieval-augmented generation (RAG) over curated UTH documents, with citations and explicit handling of missing evidence.
+- [x] Validate AI schedule proposals before retrieving data for the signed-in account.
+- [x] Retrieve reviewed UTH passages and cite the applied sources. Expand catalog coverage as documents are verified.
 - [ ] Explore grades, tuition, and dedicated exam schedules after validating data sources and access requirements.
 - [ ] Add study planning, calendar export, and reminders; proactive reminders require a running background service.
 
