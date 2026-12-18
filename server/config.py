@@ -19,6 +19,9 @@ class Settings:
     db_password: str = os.getenv("DB_PASSWORD", "")
     db_name: str = os.getenv("DB_NAME", "uth_chatbot")
     encryption_key: str = os.getenv("PORTAL_ENCRYPTION_KEY", "")
+    portal_adapter_url: str = os.getenv("PORTAL_ADAPTER_URL", "").strip()
+    portal_adapter_key: str = os.getenv("PORTAL_ADAPTER_KEY", "")
+    portal_adapter_source: str = os.getenv("PORTAL_ADAPTER_SOURCE", "").strip().lower()
     gemini_api_key: str = os.getenv("GEMINI_API_KEY", "")
     ai_provider: str = os.getenv("AI_PROVIDER", "off").strip().lower()
     ollama_model: str = os.getenv("OLLAMA_MODEL", "").strip()
@@ -34,6 +37,8 @@ class Settings:
             raise ValueError("PORTAL_ENCRYPTION_KEY must contain exactly 32 UTF-8 bytes")
         if not self.db_name or "`" in self.db_name:
             raise ValueError("DB_NAME must be a non-empty MySQL database name without backticks")
+        if self.portal_adapter_source not in {"", "web", "android"}:
+            raise ValueError("PORTAL_ADAPTER_SOURCE must be empty, web, or android")
         if self.ai_provider not in {"off", "ollama", "gemini"}:
             raise ValueError("AI_PROVIDER must be off, ollama, or gemini")
         if not 1 <= self.ai_requests_per_minute <= self.ai_requests_per_day <= 10_000:
