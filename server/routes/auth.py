@@ -5,6 +5,7 @@ from pydantic import BaseModel, SecretStr
 from pymysql import err
 
 from server.database import db
+from server.services import portal_maintenance
 from server.security import authenticate, hash_app_password, is_retired_admin, same_app_password
 from server.services.app_sessions import (
     FALLBACK_WINDOW, end_session, guest_context, issue_session, read_session, renew_remembered_session, require_guest, utc_now,
@@ -49,6 +50,15 @@ def portal_unavailable():
     return login_error(503, "portal_unavailable", "Portal hiện chưa khả dụng. Bạn có thể dùng phiên khách.", guest=True)
 
 
+def portal_access_denied():
+    return login_error(
+        503,
+        "portal_access_denied",
+        "Portal từ chối yêu cầu xác thực từ adapter. Cần kết nối Portal được cấp quyền.",
+        guest=True,
+    )
+
+
 def wrong_password():
     return login_error(401, "invalid_credentials", "MSSV hoặc mật khẩu chưa chính xác.")
 
@@ -88,14 +98,17 @@ def login_through_portal(request, response, account, password, remember, legacy_
     return session_payload(student, "portal", True)
 
 
-def login_during_portal_outage(request, response, mssv, password, remember):
+def login_during_portal_outage(request, response, mssv, password, remember, *, access_denied=False, maintenance=False):
+    unavailable = portal_access_denied() if access_denied else portal_unavailable()
+    if maintenance:
+        unavailable = portal_maintenance.unavailable()
     with db.transaction() as connection:
         student = find_student(mssv, connection)
         if not student or not student["fallback_enabled"] or student["verified_at"] is None:
-            raise portal_unavailable()
+            raise unavailable
         deadline = student["verified_at"] + FALLBACK_WINDOW
         if utc_now() >= deadline or is_retired_admin(student["mssv"]):
-            raise portal_unavailable()
+            raise unavailable
         if not same_app_password(student, password, connection=connection):
             raise login_error(401, "fallback_invalid_credentials", "Mật khẩu app chưa chính xác.", guest=True)
         issue_session(request, response, student["id"], "fallback", remember=remember, deadline=deadline, connection=connection)
@@ -113,13 +126,18 @@ def login(body: LoginBody, request: Request, response: Response,
     if is_retired_admin(mssv):
         raise wrong_password()
 
+    if portal_maintenance.active():
+        return login_during_portal_outage(request, response, mssv, password, body.remember, maintenance=True)
     verification = verify_portal_credentials(verifier, mssv, password)
     if verification.status == VerificationStatus.INVALID_CREDENTIALS:
         raise wrong_password()
     if verification.status == VerificationStatus.IDENTITY_MISMATCH:
         raise login_error(409, "portal_identity_mismatch", "Danh tính Portal chưa khớp với tài khoản app.")
     if verification.account is None:
-        return login_during_portal_outage(request, response, mssv, password, body.remember)
+        return login_during_portal_outage(
+            request, response, mssv, password, body.remember,
+            access_denied=verification.status == VerificationStatus.ACCESS_DENIED,
+        )
 
     try:
         return login_through_portal(request, response, verification.account, password, body.remember, legacy_password)

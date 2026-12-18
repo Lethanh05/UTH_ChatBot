@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, SecretStr
 
 from server.database import db
+from server.services import portal_maintenance
 from server.security import authenticate, hash_app_password, same_app_password
 from server.services.app_sessions import confirm_portal_for_session
 from server.services.guest_chat import guest_transfer_pending
@@ -36,6 +37,8 @@ def verify_portal(
     student: dict = Depends(authenticate),
     verifier: PortalVerifier | None = Depends(get_portal_verifier),
 ):
+    if portal_maintenance.active():
+        raise portal_maintenance.unavailable()
     unavailable = verification_error(503, "portal_unavailable", "Xác thực Portal hiện chưa khả dụng.")
     if verifier is None:
         raise unavailable
