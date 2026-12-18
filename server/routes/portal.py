@@ -12,7 +12,8 @@ from server.services.guest_chat import guest_transfer_pending
 from server.services.password_sync import complete_password_sync, prepare_password_sync
 from server.services.schedule_dates import parse_iso_date, period_for_date
 from server.services.portal_access import (
-    PortalVerifier, VerificationStatus, get_portal_verifier, get_schedule_for_student,
+    PortalVerifier, VerificationStatus,
+    get_portal_verifier, get_schedule_for_student,
     portal_session_required, save_portal_session, update_portal_profile, verify_portal_credentials,
 )
 
@@ -46,6 +47,11 @@ def verify_portal(
         raise verification_error(401, "portal_invalid_credentials", "Portal không chấp nhận MSSV hoặc mật khẩu.")
     if result.status == VerificationStatus.IDENTITY_MISMATCH:
         raise verification_error(409, "portal_identity_mismatch", "Tài khoản Portal chưa khớp với tài khoản app.")
+    if result.status == VerificationStatus.ACCESS_DENIED:
+        raise verification_error(
+            503, "portal_access_denied",
+            "Portal từ chối yêu cầu xác thực từ adapter. Cần kết nối Portal được cấp quyền.",
+        )
     account = result.account
     if account is None:
         raise unavailable

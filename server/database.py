@@ -87,6 +87,7 @@ class Database:
             ("students", "portal_verified", "TINYINT(1) NOT NULL DEFAULT 0"),
             ("students", "app_password_hash", "VARCHAR(255) NULL"),
             ("app_sessions", "portal_confirmed", "TINYINT(1) NOT NULL DEFAULT 0"),
+            ("student_portal_access", "session_source", "VARCHAR(8) NULL"),
             ("conversations", "is_pinned", "TINYINT(1) NOT NULL DEFAULT 0"),
             ("conversations", "pinned_at", "TIMESTAMP NULL DEFAULT NULL"),
             ("messages", "schedule_context", "JSON NULL"),
@@ -119,6 +120,7 @@ TABLES = (
         fallback_enabled TINYINT(1) NOT NULL DEFAULT 0,
         session_token BLOB NULL,
         session_expires_at DATETIME(6) NULL,
+        session_source VARCHAR(8) NULL,
         FOREIGN KEY (student_id) REFERENCES students(id) ON DELETE CASCADE
     )""",
     """CREATE TABLE IF NOT EXISTS app_sessions (
